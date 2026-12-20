@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenChamber Rooms collaboration server
+After=network.target
+
+[Service]
+Type=simple
+# Example account and socket access group; replace for your deployment.
+User=room1
+Group=room-members
+ExecStart=/opt/openchamber-rooms/roomsctl serve --config /etc/openchamber-rooms/rooms.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/run/openchamber-rooms /var/lib/openchamber-rooms
+
+[Install]
+WantedBy=multi-user.target

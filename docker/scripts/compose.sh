@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOMS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+export ROOMS_ROOT
+ENV_NAME="${ENV_NAME:-dev}"
+case "$ENV_NAME" in
+  dev|test) ;;
+  *) echo "ENV_NAME must be dev or test" >&2; exit 1 ;;
+esac
+slug="$(printf '%s' "${PROJECT_NAME:-openchamber-rooms}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')"
+[[ -n "$slug" ]] || { echo "PROJECT_NAME must contain a letter or digit" >&2; exit 1; }
+# The canonical checkout path distinguishes worktrees without requiring Git.
+checkout_id="$(printf '%s' "$ROOMS_ROOT" | sha256sum | cut -c1-12)"
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+exec docker compose \
+  -p "${slug}-${ENV_NAME}-${checkout_id}" \
+  -f "${ROOMS_ROOT}/docker/${ENV_NAME}/docker-compose.yml" "$@"

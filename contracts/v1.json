@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "frame": "newline-delimited JSON",
+  "required": ["v", "requestId", "op"],
+  "maxBytes": 2097152,
+  "operations": {
+    "me": "read identity derived from Unix peer credentials",
+    "rooms.list": "list rooms for authenticated peer",
+    "rooms.share": "the configured owner creates a room for an existing OpenCode session",
+    "rooms.get": "read one authorized room",
+    "rooms.invite": "the owner adds a configured system user",
+    "rooms.revoke": "the owner removes a member and invalidates leases",
+    "rooms.close": "the owner closes a room",
+    "chat.history": "read authorized session history and local submissions",
+    "chat.send": "idempotent, queued prompt to the room session",
+    "chat.confirm": "return a pending submission to the queue",
+    "chat.cancel": "cancel a submission before dispatch",
+    "specs.list": "list direct UTF-8 Markdown files in the configured root",
+    "specs.read": "read an authorized Markdown file",
+    "specs.acquire": "cooperative exclusive lease",
+    "specs.renew": "renew a lease",
+    "specs.save": "compare-and-swap atomic save",
+    "specs.release": "release a lease"
+  },
+  "errors": ["FORBIDDEN", "NOT_FOUND", "BUSY", "LOCKED", "STALE_VERSION", "ALREADY_RESOLVED", "OFFLINE", "INVALID"]
+}

@@ -1,0 +1,43 @@
+{
+  "name": "openchamber-rooms",
+  "version": "0.1.0",
+  "private": true,
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.11.0"
+    },
+    "contributes": {
+      "panel": {
+        "id": "rooms",
+        "name": "Rooms",
+        "icon": "chat-3",
+        "entry": "panel/index.html"
+      },
+      "page": true,
+      "actions": [
+        {
+          "id": "share-session",
+          "label": "Share in Rooms",
+          "where": "session",
+          "mode": "open"
+        }
+      ],
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "sockets": [
+            {
+              "id": "rooms",
+              "path": "/run/openchamber-rooms/rooms.sock"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@openchamber/sdk": "2.11.0"
+  }
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rooms</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+    body { margin: 0; padding: 16px; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+    .muted { opacity: .7; }
+    .error { color: #b42318; }
+    .layout { display: grid; gap: 12px; }
+    .toolbar, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .panel { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 8px; padding: 10px; }
+    #messages { min-height: 260px; max-height: 55vh; overflow: auto; }
+    .message { white-space: pre-wrap; border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); padding: 8px 0; }
+    textarea { width: 100%; min-height: 72px; box-sizing: border-box; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="layout">
+    <header class="toolbar"><strong>Rooms</strong><span id="identity" class="muted">Connecting…</span></header>
+    <section class="panel">
+      <div class="toolbar"><label for="rooms">Room</label><select id="rooms"></select><button id="refresh">Refresh</button></div>
+      <div id="owner-controls" class="toolbar hidden">
+        <label for="project">Project</label><select id="project"></select>
+        <button id="share">Share selected session</button>
+        <input id="member" placeholder="Username (e.g. user1)" maxlength="64">
+        <button id="invite">Invite</button>
+      </div>
+      <p id="status" class="muted">Loading…</p>
+    </section>
+    <section id="messages" class="panel" aria-live="polite"></section>
+    <section class="panel">
+      <textarea id="prompt" maxlength="16384" placeholder="Write a message…"></textarea>
+      <div class="toolbar"><button id="send">Send</button><span id="send-status" class="muted"></span></div>
+    </section>
+    <section class="panel"><strong>Specs</strong><div id="specs" class="muted">Select a room.</div></section>
+    <p id="error" class="error" role="alert"></p>
+  </main>
+  <script src="./main.js"></script>
+</body>
+</html>

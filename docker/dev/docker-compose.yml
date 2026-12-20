@@ -1,0 +1,9 @@
+services:
+  builder:
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    network_mode: none
+    volumes:
+      - "${ROOMS_ROOT}:/output"
