@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<body data-test="waiting">
+<output></output>
+<script>
+const frame = document.createElement("iframe");
+const el = id => frame.contentDocument.getElementById(id);
+const post = message => frame.contentWindow.postMessage({channel: "openchamber.sdk", v: 1, ...message}, location.origin);
+const item = sessionId => ({kind: "session", action: "share-session", sessionTitle: sessionId, sessionId, directory: null});
+const tokens = Object.fromEntries(`background elevated foreground muted subtle border hover selection focus primary mutedSurface
+  elevatedForeground active selectionForeground primaryForeground primaryText successText warningText errorText infoText
+  success warning error info font mono radius`.split(/\s+/).map(key => [key, "inherit"]));
+const rooms = [];
+const sent = [];
+let delayed;
+let saved;
+let offline = false;
+function assert(ok, message) {
+  if (!ok) throw new Error(message);
+}
+async function waitFor(condition, label) {
+  for (let i = 0; i < 50; i++) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error(`${label}: ${el("error").textContent}`);
+}
+function service({op, input}) {
+  const room = rooms.find(r => r.id === input.roomId);
+  switch (op) {
+    case "me": return {username: "room1", role: "owner"};
+    case "projects.list": return [{id: "main"}];
+    case "rooms.list": return rooms;
+    case "rooms.share":
+      rooms.push({id: "room_" + input.sessionId, sessionId: input.sessionId, projectId: input.projectId,
+                  state: "active", role: "owner", members: [{username: "room1", role: "owner"}]});
+      return rooms.at(-1);
+    case "chat.history": return {room, submissions: [], messages: [{role: "user", text: room.sessionId}]};
+    case "chat.send": sent.push(input); return {state: "accepted"};
+    case "specs.list": return [{name: "one.md"}];
+    case "specs.acquire": return {token: "lease", generation: 1};
+    case "specs.read": return {text: "initial", version: "v1"};
+    case "specs.save": saved = input; return {text: input.text, version: "v2"};
+    default: return [];
+  }
+}
+window.onmessage = ({data, source}) => {
+  if (source !== frame.contentWindow) return;
+  if (data.type === "hello") {
+    post({type: "ready", payload: {
+      locale: "en", theme: {mode: "light", tokens}, surface: "panel", directory: null, session: null,
+      connection: {connected: true, account: "room1"}, settings: {}, item: item("ses_a"), features: {serviceBytes: true},
+    }});
+  }
+  if (data.type !== "service-request") return;
+  const {body, bytes} = data.payload;
+  const request = JSON.parse(body ?? new TextDecoder().decode(bytes));
+  const result = offline ? {ok: false, error: {code: "OFFLINE", message: "offline"}}
+                         : {ok: true, data: service(request)};
+  const reply = () => post({type: "result", id: data.id, ok: true, payload: {status: 200, body: JSON.stringify(result)}});
+  if (delayed === true && request.op === "chat.history") delayed = reply;
+  else reply();
+};
+async function run() {
+  await waitFor(() => !el("share").disabled, "initial share");
+  el("share").click();
+  await waitFor(() => el("messages").textContent.includes("ses_a"), "first room");
+  post({type: "item", payload: {item: item("ses_b")}});
+  await waitFor(() => !el("share").disabled, "second item");
+  el("share").click();
+  await waitFor(() => el("messages").textContent.includes("ses_b"), "shared room not selected");
+  delayed = true;
+  el("refresh").click();
+  await waitFor(() => typeof delayed === "function", "delayed history");
+  el("rooms").value = "room_ses_a";
+  el("rooms").dispatchEvent(new Event("change"));
+  await waitFor(() => el("messages").textContent.includes("ses_a"), "switch");
+  delayed();
+  el("prompt").value = "Hola, ¿qué tal?";
+  el("send").click();
+  await waitFor(() => !el("prompt").value, "send");
+  assert(sent.length === 1 && sent[0].roomId === "room_ses_a", "wrong destination");
+  assert(!el("messages").textContent.includes("ses_b"), "stale history");
+  el("specs").querySelector("button").click();
+  await waitFor(() => el("spec-text").value === "initial", "editor");
+  el("spec-text").value = "ñ".repeat(70000);
+  offline = true;
+  el("refresh").click();
+  await waitFor(() => el("error").textContent === "offline", "disconnect");
+  offline = false;
+  el("save-spec").click();
+  await waitFor(() => saved, "save");
+  assert(saved.text.length === 70000 && saved.baseVersion === "v1", "draft lost");
+  document.body.dataset.test = "passed";
+}
+frame.src = "/panel/";
+frame.onload = () => run().catch(error => document.querySelector("output").textContent = error.message);
+document.body.append(frame);
+</script>

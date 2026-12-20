@@ -1,0 +1,92 @@
+import { connectHost } from "@openchamber/sdk";
+
+export const host = connectHost();
+export const element = <T extends HTMLElement = HTMLElement>(id: string) => {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing Rooms element: ${id}`);
+  return node as T;
+};
+
+type Role = "owner" | "member";
+type Member = { username: string; role: Role };
+export type Room = {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  state: "active" | "closed";
+  role: Role;
+  members: Member[];
+};
+export type Submission = {
+  actor: string;
+  nonce: string;
+  text: string;
+  state: "pending" | "dispatching" | "accepted" | "uncertain" | "cancelled";
+};
+export type History = {
+  room: Room;
+  messages: { role: string; text: string }[];
+  submissions: Submission[];
+};
+export type Lease = { token: string; generation: number; expiresAt: number };
+type Spec = { name: string; text: string; version: string };
+export type Permission = { id: string; action: string; resources: string[] };
+export type Answer = string | number | boolean | string[];
+export type Field = {
+  key: string;
+  type: "string" | "boolean" | "integer" | "number" | "multiselect" | "external";
+  title?: string;
+  description?: string;
+  format?: string;
+  required?: boolean;
+  hidden?: boolean;
+  default?: Answer;
+  custom?: boolean;
+  placeholder?: string;
+  options?: { label: string; value: string }[];
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  when?: { key: string; op: "eq" | "neq"; value: string | number | boolean }[];
+};
+export type Form = { id: string; title: string; fields: Field[] };
+
+type Results = {
+  me: Member;
+  "projects.list": { id: string }[];
+  "rooms.list": Room[];
+  "chat.history": History;
+  "requests.list": Permission[];
+  "forms.list": Form[];
+  "specs.list": Pick<Spec, "name" | "version">[];
+  "specs.release": { released: boolean };
+} & Record<`rooms.${"share" | "invite" | "revoke" | "close" | "reopen"}`, Room>
+  & Record<`chat.${"send" | "confirm"}`, Submission>
+  & Record<`specs.${"read" | "save"}`, Spec>
+  & Record<`specs.${"acquire" | "renew"}`, Lease>
+  & Record<"forms.reply" | "requests.reply", { resolved: boolean }>;
+
+export class RoomsError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message);
+  }
+}
+
+export async function call<K extends keyof Results>(
+  op: K, input: Record<string, unknown> = {},
+): Promise<Results[K]> {
+  const json = JSON.stringify({ v: 1, requestId: crypto.randomUUID(), op, input });
+  // SDK 2.11 limits string bodies to 64,000 characters; a spec can be 256 KiB.
+  const payload = json.length <= 64_000 ? { body: json } : { bytes: new TextEncoder().encode(json) };
+  const result = await host.serviceRequest({ method: "POST", path: "/rooms", ...payload });
+  const body = JSON.parse(result.body);
+  if (body?.ok !== true) {
+    throw new RoomsError(body?.error?.message || "Rooms unavailable", body?.error?.code || "OFFLINE");
+  }
+  return body.data;
+}
+
+export function showError(error: unknown) {
+  element("error").textContent = error instanceof Error ? error.message : String(error);
+}
