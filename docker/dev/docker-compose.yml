@@ -3,6 +3,8 @@ services:
     build:
       context: ../..
       dockerfile: docker/Dockerfile
+      args:
+        LOCAL_UID: "${LOCAL_UID}"
     user: "${LOCAL_UID}:${LOCAL_GID}"
     network_mode: none
     volumes:

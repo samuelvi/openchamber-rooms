@@ -6,6 +6,7 @@
 !extension/
 !extension/package.json
 !extension/package-lock.json
+!extension/tsconfig.json
 !extension/panel/
 !extension/panel/**
 !extension/service/
@@ -13,13 +14,14 @@
 !scripts/
 !scripts/build.py
 !tests/
-!tests/test_rooms.py
+!tests/*.py
 !server/
 !server/**
 !deploy/
 !deploy/**
 !docs/
 !docs/administration.md
+!docs/validation.md
 !config.example.json
 !roomsctl
 **/__pycache__

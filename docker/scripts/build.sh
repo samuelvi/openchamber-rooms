@@ -7,6 +7,7 @@ trap 'rm -rf "$work"' EXIT
 cp -R /opt/rooms/. "$work/"
 cd "$work"
 python3 -m unittest discover -s tests -v
+extension/node_modules/.bin/tsc --project extension/tsconfig.json
 python3 scripts/build.py
 node --check extension/panel/main.js
 node --check extension/service/main.js
@@ -17,7 +18,9 @@ node --check extension/service/main.js
 python3 - <<'PY'
 import hashlib
 import json
+import subprocess
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -32,6 +35,13 @@ with tarfile.open("dist/rooms-server.tar.gz") as archive:
     config = json.load(archive.extractfile("config.example.json"))
     assert config["owner"] == "room1"
     assert config["members"] == ["user1", "user2"]
+    with tempfile.TemporaryDirectory() as install:
+        archive.extractall(install, filter="data")
+        subprocess.run(["./roomsctl", "--help"], cwd=install, stdout=subprocess.DEVNULL, check=True)
+        assert not any(Path(path).is_absolute() for path in [
+            config["socket_path"], config["database_path"], config["opencode_password_file"],
+            *config["projects"].values(),
+        ])
 for line in Path("dist/SHA256SUMS").read_text().splitlines():
     digest, name = line.split("  ", 1)
     assert hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest() == digest

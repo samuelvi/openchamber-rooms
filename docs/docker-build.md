@@ -14,7 +14,7 @@ make docker-test
 - `dist/rooms-server.tar.gz`
 - `dist/SHA256SUMS`
 
-The image includes Python 3.12, Node 22, Bun 1.3.14, and `@openchamber/sdk` 2.11.0. `npm ci` installs the locked dependencies during image creation. Python and Node image tags track their release lines; the image is not a byte-for-byte reproducible toolchain.
+The image includes Python 3.12, Node 22, Bun 1.3.14, TypeScript 5.9.3 and `@openchamber/sdk` 2.11.0. `npm ci` installs the locked dependencies during image creation. The build runs strict TypeScript checks before bundling. Python and Node image tags track their release lines; the image is not a byte-for-byte reproducible toolchain.
 
 Image creation requires registry and package-network access. Build and test containers run without network access, using the host user's UID/GID. Output files retain that ownership. Compilation uses a private temporary copy; only verified artifacts are copied into the checkout. The build replaces the four output files above.
 
@@ -24,4 +24,4 @@ This setup follows `docker_base_01`'s separate `docker/dev` and `docker/test` Co
 
 These are one-shot build and test jobs, so they need no published ports, fixed container names, persistent volumes, or port slots. Containers are removed after execution. Images remain available for reuse. The build context excludes backups, credentials, previous archives, and unrelated files through an allowlist in `.dockerignore`.
 
-This environment validates packaging and simulated backend behavior. It does not start OpenChamber or OpenCode, or complete the real multi-user P0 validation.
+This environment validates packaging and simulated backend behavior. It does not start OpenChamber or OpenCode, or complete real multi-user validation. Run the [browser fixture](validation.md#local-checks) separately on the host after building.

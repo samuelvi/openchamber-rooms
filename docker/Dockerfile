@@ -14,6 +14,8 @@ RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
     BUN_INSTALL_CACHE_DIR=/tmp/bun-cache
+ARG LOCAL_UID=1000
+RUN getent passwd "$LOCAL_UID" >/dev/null || useradd --uid "$LOCAL_UID" --no-create-home builder
 WORKDIR /opt/rooms/extension
 COPY extension/package.json extension/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
