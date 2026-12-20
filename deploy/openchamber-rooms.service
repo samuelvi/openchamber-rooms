@@ -12,7 +12,14 @@ Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
+RuntimeDirectory=openchamber-rooms
+RuntimeDirectoryMode=0750
+StateDirectory=openchamber-rooms
+StateDirectoryMode=0700
+UMask=0077
 ProtectSystem=strict
+# Replace the example spec root with every writable root in rooms.json.
+ReadWritePaths=/srv/openchamber-rooms/main/specs
 ReadWritePaths=/run/openchamber-rooms /var/lib/openchamber-rooms
 
 [Install]

@@ -1,19 +1,65 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
+import re
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .errors import RoomsError
+
+MAX_UPSTREAM_BYTES = 16 * 1024 * 1024
+MAX_CHAT_BYTES = 1024 * 1024
+MAX_MESSAGE_BYTES = 128 * 1024
+
+
+def conversation(messages: list[dict]) -> list[dict]:
+    """Expose chat text only. Tool results, internal events and provider data stay upstream."""
+    result = []
+    remaining = MAX_CHAT_BYTES
+    for message in reversed(messages):
+        role = message.get("type") or message.get("role")
+        if role == "user":
+            text = message.get("text", "")
+        elif role == "assistant":
+            text = "\n".join(part["text"] for part in message.get("content", [])
+                             if part.get("type") == "text")
+        else:
+            continue
+        if not text:
+            continue
+        encoded = text.encode()
+        if len(encoded) > MAX_MESSAGE_BYTES:
+            text = encoded[:MAX_MESSAGE_BYTES].decode(errors="ignore") + "\n[truncated]"
+        item = {"id": message.get("id"), "role": role, "text": text}
+        remaining -= len(json.dumps(item, ensure_ascii=False).encode())
+        if remaining < 0:
+            break
+        result.append(item)
+    return list(reversed(result))
 
 
 @dataclass
 class OpenCode:
     base_url: str
-    password: str | None = None
+    password: str | None = field(default=None, repr=False)
     timeout: float = 10
+
+    @staticmethod
+    def identifier(value):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise RoomsError("INVALID", "invalid OpenCode identifier")
+        return value
+
+    @staticmethod
+    def data(payload, expected=list):
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), expected):
+            raise RoomsError("OFFLINE", "unexpected OpenCode response")
+        if expected is list and not all(isinstance(item, dict) for item in payload["data"]):
+            raise RoomsError("OFFLINE", "unexpected OpenCode list")
+        return payload["data"]
 
     def request(self, method: str, path: str, body=None):
         if not path.startswith("/api/") or "://" in path or ".." in path:
@@ -25,33 +71,66 @@ class OpenCode:
         )
         if self.password:
             token = base64.b64encode(f"opencode:{self.password}".encode()).decode()
-            request.add_header("Authorization", f"Basic {token}")
+            request.add_unredirected_header("Authorization", f"Basic {token}")
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                payload = response.read()
+                payload = response.read(MAX_UPSTREAM_BYTES + 1)
+                if len(payload) > MAX_UPSTREAM_BYTES:
+                    raise RoomsError("OFFLINE", "OpenCode response too large")
                 return json.loads(payload) if payload else None
         except urllib.error.HTTPError as error:
-            raise RoomsError("OFFLINE", f"OpenCode returned HTTP {error.code}")
-        except (urllib.error.URLError, TimeoutError) as error:
-            raise RoomsError("OFFLINE", "OpenCode is unavailable")
+            code = {400: "INVALID", 404: "NOT_FOUND", 409: "ALREADY_RESOLVED"}.get(error.code, "OFFLINE")
+            error.close()
+            raise RoomsError(code, f"OpenCode returned HTTP {error.code}") from error
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            raise RoomsError("OFFLINE", "OpenCode is unavailable or returned invalid JSON") from error
 
     def session(self, session_id):
-        return self.request("GET", f"/api/session/{session_id}")
+        session = self.data(self.request("GET", f"/api/session/{self.identifier(session_id)}"), dict)
+        if session.get("id") != session_id:
+            raise RoomsError("OFFLINE", "unexpected OpenCode session")
+        return session
 
     def messages(self, session_id):
-        return self.request("GET", f"/api/session/{session_id}/message")
+        # Show a bounded recent window, oldest first within that window.
+        return list(reversed(self.data(self.request(
+            "GET", f"/api/session/{self.identifier(session_id)}/message?limit=100&order=desc"
+        ))))
 
     def prompt(self, session_id, message_id, text):
-        return self.request(
-            "POST", f"/api/session/{session_id}/prompt",
+        payload = self.request(
+            "POST", f"/api/session/{self.identifier(session_id)}/prompt",
             {"id": message_id, "text": text},
         )
+        if self.data(payload, dict).get("id") != message_id:
+            raise RoomsError("OFFLINE", "OpenCode did not confirm the submitted message ID")
+        return payload
 
     def permission_reply(self, session_id, request_id, decision):
         return self.request(
-            "POST", f"/api/session/{session_id}/permission/{request_id}/reply",
+            "POST", f"/api/session/{self.identifier(session_id)}/permission/{self.identifier(request_id)}/reply",
             {"decision": decision},
         )
 
     def permissions(self, session_id):
-        return self.request("GET", f"/api/session/{session_id}/permission")
+        return self.data(self.request("GET", f"/api/session/{self.identifier(session_id)}/permission"))
+
+    def forms(self, session_id):
+        return self.data(self.request("GET", f"/api/session/{self.identifier(session_id)}/form"))
+
+    def form_reply(self, session_id, form_id, answer):
+        return self.request("POST",
+                            f"/api/session/{self.identifier(session_id)}/form/{self.identifier(form_id)}/reply",
+                            {"answer": answer})
+
+    def reconcile(self, session_id, message_id):
+        session_id = self.identifier(session_id)
+        message_id = self.identifier(message_id)
+        try:
+            payload = self.request("GET", f"/api/session/{session_id}/message/{message_id}")
+            return self.data(payload, dict).get("id") == message_id
+        except RoomsError as error:
+            if error.code != "NOT_FOUND":
+                raise
+        inbox = self.data(self.request("GET", f"/api/session/{session_id}/inbox"))
+        return any(item.get("id") == message_id for item in inbox)

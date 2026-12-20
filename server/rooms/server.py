@@ -1,173 +1,193 @@
 from __future__ import annotations
 
-import json
-import os
-import socket
-import threading
 from pathlib import Path
 
+from . import transport
 from .config import Config
-from .errors import RoomsError, error_payload
-from .identity import peer_identity
-from .opencode import OpenCode
+from .errors import RoomsError
+from .opencode import OpenCode, conversation
 from .specs import Specs
 from .storage import Store
+
+
+def required(data: dict, key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\0" in value:
+        raise RoomsError("INVALID", f"invalid or missing {key}")
+    return value
+
+
+def text_field(data: dict) -> str:
+    text = data.get("text")
+    if not isinstance(text, str):
+        raise RoomsError("INVALID", "text must be a string")
+    return text
 
 
 class RoomsServer:
     def __init__(self, config: Config, adapter=None):
         self.config = config
+        if adapter is None:
+            password = config.opencode_password_file
+            adapter = OpenCode(config.opencode_url, password.read_text().strip() if password else None)
+        self.opencode = adapter
         self.store = Store(config.database_path)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
-        password = (
-            config.opencode_password_file.read_text().strip()
-            if config.opencode_password_file else None
-        )
-        self.opencode = adapter or OpenCode(config.opencode_url, password)
 
     def serve(self):
-        self.config.socket_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self.config.socket_path.unlink()
-        except FileNotFoundError:
-            pass
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(self.config.socket_path))
-        os.chmod(self.config.socket_path, 0o660)
-        listener.listen(32)
-        while True:
-            connection, _ = listener.accept()
-            threading.Thread(target=self._connection, args=(connection,), daemon=True).start()
+        transport.serve(self.config.socket_path, self._connection)
 
     def _connection(self, connection):
-        try:
-            identity = peer_identity(connection)
-            stream = connection.makefile("rwb")
-            for line in stream:
-                if len(line) > 2 * 1024 * 1024:
-                    raise RoomsError("INVALID", "request exceeds 2 MiB")
-                try:
-                    request = json.loads(line)
-                    result = self.dispatch(identity.username, request)
-                    payload = {"ok": True, "data": result}
-                except RoomsError as error:
-                    payload = error_payload(error)
-                except (ValueError, KeyError, TypeError) as error:
-                    payload = error_payload(RoomsError("INVALID", str(error)))
-                stream.write((json.dumps(payload) + "\n").encode())
-                stream.flush()
-        except Exception:
-            pass
-        finally:
-            connection.close()
+        transport.handle_connection(connection, self.dispatch)
 
     def dispatch(self, actor: str, request: dict):
-        if request.get("v") != 1 or not request.get("requestId") or not request.get("op"):
-            raise RoomsError("INVALID", "v, requestId and op are required")
-        op = request["op"]
-        data = request.get("input") or {}
+        if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != 1:
+            raise RoomsError("INVALID", "expected a v1 request")
+        required(request, "requestId")
+        op = required(request, "op")
+        data = request.get("input", {})
+        if not isinstance(data, dict):
+            raise RoomsError("INVALID", "input must be an object")
+
+        owner = actor == self.config.owner
         if op == "me":
-            return {"username": actor, "role": "owner" if actor == self.config.owner else "member"}
+            return {"username": actor, "role": "owner" if owner else "member"}
+        if not owner and actor not in self.config.members:
+            raise RoomsError("FORBIDDEN", "user is not configured")
         if op == "rooms.list":
             return self.store.list_rooms(actor)
+        if op == "rooms.get":
+            return self.store.room(required(data, "roomId"), actor)
+        if op == "projects.list" or op.startswith("rooms."):
+            if not owner:
+                raise RoomsError("FORBIDDEN", "configured owner required")
+            return self._manage(op, data)
+
+        room = self.store.require_active(required(data, "roomId"), actor)
+        if op.startswith("specs."):
+            return self._spec(op, room, actor, data)
+        if op.startswith("chat."):
+            return self._chat(op, room, actor, data)
+        return self._agent_request(op, room, actor, data)
+
+    def _manage(self, op: str, data: dict):
+        owner = self.config.owner
         if op == "projects.list":
-            if actor != self.config.owner:
-                raise RoomsError("FORBIDDEN", "only the configured owner can list projects")
             return [{"id": key} for key in sorted(self.config.projects)]
         if op == "rooms.share":
-            if actor != self.config.owner:
-                raise RoomsError("FORBIDDEN", "only the configured owner can share")
-            project = str(data["projectId"])
+            project = required(data, "projectId")
             if project not in self.config.projects:
                 raise RoomsError("NOT_FOUND", "project not found")
-            session_id = str(data["sessionId"])
-            self.opencode.session(session_id)
-            return self.store.create_room(project, session_id, actor)
-        if op == "rooms.get":
-            return self.store.room(str(data["roomId"]), actor)
+            session_id = required(data, "sessionId")
+            session = self.opencode.session(session_id)
+            directory = (session.get("location") or {}).get("directory")
+            if not isinstance(directory, str) or not Path(directory).is_absolute():
+                raise RoomsError("INVALID", "session has no local project directory")
+            if not self.specs.root(project).is_relative_to(Path(directory).resolve()):
+                raise RoomsError("FORBIDDEN", "spec root is outside the session directory")
+            return self.store.create_room(project, session_id, owner)
+
+        room_id = required(data, "roomId")
         if op == "rooms.invite":
-            if str(data["username"]) not in self.config.members:
+            username = required(data, "username")
+            if username not in self.config.members:
                 raise RoomsError("FORBIDDEN", "user is not configured")
-            return self.store.add_member(str(data["roomId"]), actor, str(data["username"]))
+            return self.store.add_member(room_id, owner, username)
         if op == "rooms.revoke":
-            return self.store.revoke(str(data["roomId"]), actor, str(data["username"]))
+            return self.store.revoke(room_id, owner, required(data, "username"))
         if op == "rooms.close":
-            return self.store.close_room(str(data["roomId"]), actor)
+            return self.store.close_room(room_id, owner)
+        if op == "rooms.reopen":
+            return self.store.reopen_room(room_id, owner)
+        raise RoomsError("INVALID", "unknown room operation")
+
+    def _chat(self, op: str, room: dict, actor: str, data: dict):
+        room_id, session_id = room["id"], room["sessionId"]
         if op == "chat.history":
-            room = self.store.require_active(str(data["roomId"]), actor)
-            history = self.opencode.messages(room["sessionId"])
-            return {"room": room, "messages": history, "submissions": self.store.submissions(room["id"], actor)}
-        if op == "chat.send":
-            room = self.store.room(str(data["roomId"]), actor)
-            submission = self.store.submission(room["id"], actor, str(data["nonce"]), str(data["text"]))
-            if submission["state"] in {"accepted", "running", "completed"}:
+            messages = conversation(self.opencode.messages(session_id))
+            with self.store.lock:
+                return {
+                    "room": self.store.require_active(room_id, actor),
+                    "messages": messages,
+                    "submissions": self.store.submissions(room_id, actor),
+                }
+
+        nonce = required(data, "nonce")
+        if op == "chat.cancel":
+            return self.store.transition(room_id, actor, nonce, "cancelled")
+        if op == "chat.confirm":
+            submission = self.store.submission_by_nonce(room_id, actor, nonce)
+            if submission["actor"] != actor:
+                raise RoomsError("FORBIDDEN", "only the author can confirm")
+            if submission["state"] != "uncertain":
                 return submission
+            if not self.opencode.reconcile(session_id, submission["message_id"]):
+                raise RoomsError("INVALID", "delivery remains uncertain; no automatic resend")
+            return self.store.transition(room_id, actor, nonce, "accepted")
+        if op != "chat.send":
+            raise RoomsError("INVALID", "unknown chat operation")
+
+        with self.store.lock:
+            submission = self.store.submission(room_id, actor, nonce, text_field(data))
             if submission["state"] == "cancelled":
                 raise RoomsError("INVALID", "submission was cancelled")
-            self.store.transition(room["id"], actor, submission["nonce"], "dispatching")
-            try:
-                self.opencode.prompt(room["sessionId"], submission["message_id"], f"[{actor}] {submission['text']}")
-                return self.store.transition(room["id"], actor, submission["nonce"], "accepted")
-            except RoomsError:
-                self.store.transition(room["id"], actor, submission["nonce"], "uncertain")
-                raise
-        if op in {"chat.confirm", "chat.cancel"}:
-            state = "pending" if op.endswith("confirm") else "cancelled"
-            return self.store.transition(str(data["roomId"]), actor, str(data["nonce"]), state)
-        if op == "requests.list":
-            room = self.store.require_active(str(data["roomId"]), actor)
-            return self.opencode.permissions(room["sessionId"])
+            if submission["state"] != "pending":
+                return submission
+            self.store.transition(room_id, actor, nonce, "dispatching")
+        try:
+            self.opencode.prompt(session_id, submission["message_id"], f"[{actor}] {submission['text']}")
+        except Exception:
+            self.store.finish_dispatch(room_id, nonce, "uncertain")
+            raise
+        self.store.finish_dispatch(room_id, nonce, "accepted")
+        return self.store.submission_by_nonce(room_id, actor, nonce)
+
+    def _agent_request(self, op: str, room: dict, actor: str, data: dict):
+        session_id = room["sessionId"]
+        if op in {"forms.list", "requests.list"}:
+            fetch = self.opencode.forms if op == "forms.list" else self.opencode.permissions
+            items = fetch(session_id)
+            self.store.require_active(room["id"], actor)
+            return items
+        if op == "forms.reply":
+            if not isinstance(data.get("answer"), dict):
+                raise RoomsError("INVALID", "answer must be an object")
+            self.opencode.form_reply(session_id, required(data, "formId"), data["answer"])
+            return {"resolved": True}
         if op == "requests.reply":
-            room = self.store.require_active(str(data["roomId"]), actor)
-            decision = str(data["decision"])
+            decision = required(data, "decision")
             if decision not in {"once", "reject"}:
                 raise RoomsError("INVALID", "only once or reject are supported")
-            self.opencode.permission_reply(room["sessionId"], str(data["requestId"]), decision)
+            self.opencode.permission_reply(session_id, required(data, "requestId"), decision)
             return {"resolved": True, "actor": actor}
-        if op == "specs.list":
-            room = self.store.require_active(str(data["roomId"]), actor)
-            if room["projectId"] != str(data["projectId"]):
-                raise RoomsError("FORBIDDEN", "project is not part of this room")
-            return self.specs.list(str(data["projectId"]))
-        if op == "specs.read":
-            room = self.store.require_active(str(data["roomId"]), actor)
-            if room["projectId"] != str(data["projectId"]):
-                raise RoomsError("FORBIDDEN", "project is not part of this room")
-            return self.specs.read(str(data["projectId"]), str(data["path"]))
-        if op == "specs.acquire":
-            room = self.store.room(str(data["roomId"]), actor)
-            if room["projectId"] != str(data["projectId"]):
-                raise RoomsError("FORBIDDEN", "project is not part of this room")
-            return self.store.acquire_lease(
-                str(data["projectId"]), str(data["path"]), str(data["roomId"]), actor
-            )
-        if op == "specs.renew":
-            room = self.store.room(str(data["roomId"]), actor)
-            if room["projectId"] != str(data["projectId"]):
-                raise RoomsError("FORBIDDEN", "project is not part of this room")
-            lease = self.store.get_lease(
-                str(data["projectId"]), str(data["path"]), str(data["roomId"]),
-                actor, str(data["token"])
-            )
-            return self.store.acquire_lease(
-                str(data["projectId"]), str(data["path"]), str(data["roomId"]), actor
-            ) | {"previousGeneration": lease["generation"]}
-        if op == "specs.save":
-            room = self.store.room(str(data["roomId"]), actor)
-            if room["projectId"] != str(data["projectId"]):
-                raise RoomsError("FORBIDDEN", "project is not part of this room")
-            return self.specs.save(
-                str(data["projectId"]), str(data["path"]), str(data["roomId"]), actor,
-                str(data["token"]), int(data["generation"]), str(data["baseVersion"]),
-                str(data["text"]),
-            )
-        if op == "specs.release":
-            room = self.store.room(str(data["roomId"]), actor)
-            if room["projectId"] != str(data["projectId"]):
-                raise RoomsError("FORBIDDEN", "project is not part of this room")
-            self.store.release_lease(
-                str(data["projectId"]), str(data["path"]), str(data["roomId"]),
-                actor, str(data["token"])
-            )
-            return {"released": True}
         raise RoomsError("INVALID", "unknown operation")
+
+    def _spec(self, op: str, room: dict, actor: str, data: dict):
+        project, room_id = room["projectId"], room["id"]
+        if project != required(data, "projectId"):
+            raise RoomsError("FORBIDDEN", "project is not part of this room")
+        if op == "specs.list":
+            result = self.specs.list(project)
+            self.store.require_active(room_id, actor)
+            return result
+        path = required(data, "path")
+        if op == "specs.read":
+            result = self.specs.read(project, path)
+            self.store.require_active(room_id, actor)
+            return result
+        if op == "specs.save":
+            generation = data.get("generation")
+            if type(generation) is not int:
+                raise RoomsError("INVALID", "generation must be an integer")
+            return self.specs.save(project, path, room_id, actor, required(data, "token"),
+                                   generation, required(data, "baseVersion"), text_field(data))
+        _, name = self.specs.path(project, path)
+        if op == "specs.acquire":
+            return self.store.acquire_lease(project, name, room_id, actor)
+        token = required(data, "token")
+        if op == "specs.renew":
+            return self.store.renew_lease(project, name, room_id, actor, token)
+        if op == "specs.release":
+            self.store.release_lease(project, name, room_id, actor, token)
+            return {"released": True}
+        raise RoomsError("INVALID", "unknown spec operation")

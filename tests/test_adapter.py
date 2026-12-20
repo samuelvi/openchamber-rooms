@@ -1,0 +1,62 @@
+import json
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
+from rooms.opencode import OpenCode
+from rooms.errors import RoomsError
+
+
+class AdapterTests(unittest.TestCase):
+    def test_acknowledgement_and_reconciliation_match_exact_message_id(self):
+        adapter = OpenCode("http://localhost")
+        for payload in [None, {"data": []}, {"data": {"id": "msg_other"}}]:
+            with patch.object(adapter, "request", return_value=payload):
+                with self.assertRaises(RoomsError):
+                    adapter.prompt("ses_a", "msg_expected", "hello")
+        with patch.object(adapter, "request", side_effect=[
+            RoomsError("NOT_FOUND"), {"data": [{"id": "msg_expected"}]},
+        ]):
+            self.assertTrue(adapter.reconcile("ses_a", "msg_expected"))
+        with patch.object(adapter, "request", return_value={"data": {"id": "msg_other"}}):
+            self.assertFalse(adapter.reconcile("ses_a", "msg_expected"))
+
+    def test_v264_response_envelopes_and_prompt(self):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                data = [{"id": "new"}, {"id": "old"}] if "/message?" in self.path else []
+                body = json.dumps({"data": data, "cursor": {}}).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append(body)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"data": {"id": body["id"]}}).encode())
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            adapter = OpenCode(f"http://127.0.0.1:{server.server_port}")
+            self.assertEqual(adapter.messages("ses_test"), [{"id": "old"}, {"id": "new"}])
+            self.assertEqual(adapter.permissions("ses_test"), [])
+            adapter.prompt("ses_test", "msg_test", "hello")
+            self.assertEqual(requests[-1], {"id": "msg_test", "text": "hello"})
+        finally:
+            server.shutdown()
+            worker.join()
+            server.server_close()

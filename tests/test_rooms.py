@@ -53,6 +53,7 @@ class RoomsTests(unittest.TestCase):
             projects={"main": root},
         )
         self.server = RoomsServer(config, FakeOpenCode())
+        self.server.opencode.sessions["ses_a"]["location"] = {"directory": str(root)}
 
     def tearDown(self):
         self.server.store.close()

@@ -1,6 +1,6 @@
 # Administration
 
-This guide applies to the prototype. Validation against a real OpenCode server remains pending for P0.
+This guide applies to the prototype. Validation against a real OpenCode server remains pending.
 
 ## Account and group names
 
@@ -22,7 +22,9 @@ sudo usermod --append --groups room-members room1
 sudo usermod --append --groups room-members user1
 sudo usermod --append --groups room-members user2
 sudo install --directory --owner room1 --group room-members --mode 0750 \
-  /run/openchamber-rooms /var/lib/openchamber-rooms /etc/openchamber-rooms
+  /run/openchamber-rooms /etc/openchamber-rooms
+sudo install --directory --owner room1 --group room-members --mode 0700 \
+  /var/lib/openchamber-rooms
 ```
 
 Store the OpenCode password in a file readable only by the owner:
@@ -32,7 +34,9 @@ sudo install --owner room1 --group room-members --mode 0600 /dev/null \
   /etc/openchamber-rooms/opencode.password
 ```
 
-Edit a copy of [`config.example.json`](../config.example.json). Do not store credentials in the repository.
+Populate the private file with the OpenCode password. Edit a copy of [`config.example.json`](../config.example.json) at `/etc/openchamber-rooms/rooms.json`. Do not store credentials in the repository.
+
+Relative paths start at the directory containing the configuration file, regardless of the launch directory. Existing absolute paths still work. The example resolves to `/run/openchamber-rooms/rooms.sock`, `/var/lib/openchamber-rooms/rooms.sqlite3`, the adjacent password file and `/srv/openchamber-rooms/main/specs`. Choose an existing spec directory inside the session directory. For a relocatable checkout you can use `../main/specs` next to the configuration directory. Keep the host socket mapping and systemd write paths aligned with the resolved locations; those OS settings require concrete paths.
 
 ## Checking and starting
 
@@ -44,6 +48,10 @@ Run as the configured owner (for example, `room1`), with the chosen socket acces
 ```
 
 The systemd example sets this group through `Group=`. For a manual start, arrange the same effective group before running these commands.
+
+The service recreates its runtime directory on startup. Replace its example spec directory in `ReadWritePaths=` with every configured spec root; `ProtectSystem=strict` otherwise prevents saves. Ensure those directories already exist and the owner can write them.
+
+Closing a room preserves its session and history. Reopening retains the owner but removes collaborator access; invite collaborators again explicitly.
 
 The server requires Linux, configured users, existing project roots, and a private password file. It uses `SO_PEERCRED`; it does not trust a username sent by the browser.
 
