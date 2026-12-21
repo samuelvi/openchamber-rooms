@@ -16,11 +16,11 @@ The adapter targets OpenCode **2.6.4**, not an unversioned development API. Sour
 - [Permission routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/permission.ts):
   session-scoped listing and decisions.
 - [Form schema](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/form.ts): field and answer shapes.
-- `@openchamber/sdk@2.11.0`, `API.md` and `GUEST_SERVICES.md`: `open` actions arrive via `onItem`, including the initial
-  ready item. The bridge uses a service port, bearer token and named socket. Requests over the SDK's 64,000-character
-  string limit use the byte transport.
+- `@openchamber/sdk@2.11.1`, `API.md` and `GUEST_SERVICES.md`: `open` actions arrive via `onItem`, including the initial
+  ready item. The bridge uses a service port, bearer token and named socket. The panel switches to byte transport
+  for requests over 64,000 characters.
 
-These are source-level checks, not a live compatibility result. The panel polls every five seconds while visible. Rooms
+The panel polls every five seconds while visible, unless a dialog is open or a refresh is in progress. Rooms
 extracts user and assistant text from the latest 100 delivered events, oldest first. It omits tool output, reasoning,
 files and synthetic events. Each text is limited to 128 KiB plus a truncation notice, with a 1 MiB JSON budget for
 recent messages. The server rejects upstream responses above 16 MiB. Permissions support allow-once and reject. Forms
@@ -40,7 +40,8 @@ participate. A process lock enforces one server per database; use a distinct soc
 
 ## Local checks
 
-- `make test-web` runs the [two-user Web fixture](docker-build.md#web-tests). It builds the extension, signs in to
+- `make test-web` runs the two-user Web fixture described in `docs/docker-build.md` in the source checkout.
+  It builds the extension, signs in to
   both Web instances, grants the service permission and drives the installed extension in Chromium.
 - `make lint` and `make docker-lint` run static analysis on the source code, configuration and Markdown guides.
 - `make docker-test` includes isolated root-only tests for peer identity and a room shared by an owner and two distinct

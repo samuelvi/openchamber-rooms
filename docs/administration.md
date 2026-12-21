@@ -39,28 +39,38 @@ sudo install --directory --owner room1 --group room-members --mode 0700 \
   /var/lib/openchamber-rooms
 ```
 
-Copy [`config.example.json`](../config.example.json) to `/etc/openchamber-rooms/rooms.json` and choose one connection
-mode. For a direct OpenCode connection, store the password in a file readable only by the owner:
+For a fresh install, copy [`config.example.json`](../config.example.json) and edit the installed file. The following
+commands replace existing files. Skip them on upgrades.
+
+```bash
+sudo install --owner room1 --group room-members --mode 0600 config.example.json /etc/openchamber-rooms/rooms.json
+```
+
+Choose one connection mode. For a direct OpenCode connection, store the password in a file readable only by the owner:
 
 ```bash
 sudo install --owner room1 --group room-members --mode 0600 /dev/null \
   /etc/openchamber-rooms/opencode.password
 ```
 
-Populate the private file with the OpenCode password. Do not store credentials in the repository.
+Populate the private file with the OpenCode password and set `opencode_url` to the owner's server.
+Do not store credentials in the repository.
 
 If OpenChamber manages OpenCode and rotates its credentials, use the owner's protected local OpenChamber API.
 Replace both `opencode_url` and `opencode_password_file` with `"openchamber_port": 3000`, using the actual Web port.
 This option connects only to `127.0.0.1` and requires OS access controls that restrict the port to the owner and
 trusted services. Verify that other accounts cannot reach it. OpenChamber authenticates to OpenCode.
 
+## Paths and projects
+
 Relative paths start at the directory containing the configuration file, regardless of the launch directory. Existing
 absolute paths still work. The example resolves to `/run/openchamber-rooms/rooms.sock`,
 `/var/lib/openchamber-rooms/rooms.sqlite3`, the adjacent password file and `/srv/openchamber-rooms/main/specs`. Choose
-an existing spec directory inside the session directory. For a relocatable checkout you can use `../main/specs` next to
-the configuration directory. Keep the host socket mapping and systemd write paths aligned with the resolved locations;
-those OS settings require concrete paths.
+an existing spec directory inside the session directory. For a relocatable checkout, use `../main` for `directory`
+and `../main/specs` for `specs`. The packaged extension expects `/run/openchamber-rooms/rooms.sock`. Changing the
+socket requires updating the extension manifest and rebuilding it, as well as adjusting the service paths.
 
+Project IDs must contain a non-whitespace character, have at most 256 characters and contain no NULs.
 Each project in the example defines `directory` (the chat's exact working directory) and `specs` (a directory
 inside it). Both paths are relative to the configuration file unless absolute. The owner can select up to 250 recent
 top-level, unarchived sessions in that directory. The server checks the destination again when sharing.
@@ -75,6 +85,9 @@ Check the configuration with the same owner and effective group that the service
 ```bash
 sudo -u room1 -g room-members ./roomsctl check --config /etc/openchamber-rooms/rooms.json
 ```
+
+Expect `OK: configuration is valid`. This checks local settings; it does not contact OpenCode.
+Restart the participating Web processes after changing group membership so they inherit the new groups.
 
 Choose one service manager below. Both create the runtime and database directories on startup. If you change
 their locations, update the service file as well. For a foreground run, replace `check` with `serve` in the last

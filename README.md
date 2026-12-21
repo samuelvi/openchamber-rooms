@@ -2,8 +2,9 @@
 
 Share an owner's OpenCode session with OpenChamber Web users. Each user keeps their own instance.
 
-**Status:** prototype. The panel and read-only access to managed OpenCode have been tested with OpenChamber Web.
-See [validation status](docs/validation.md) for the remaining multi-user checks.
+**Status:** prototype. A two-user Docker test covers chat and spec editing with synthetic data. Checks through
+the managed OpenChamber proxy covered read access. See [validation status](docs/validation.md) for the remaining
+checks and [security policy](SECURITY.md) for private reports.
 
 ## Sharing through rooms
 
@@ -46,8 +47,9 @@ Run `make test-web` for a disposable two-user browser test. For a manual session
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
 tests. See [Docker build and test environment](docs/docker-build.md).
 
-The server and local tests require Python 3.12+. The bridge test uses Node, and the panel test uses Chrome or Chromium
-and a built bundle. Local packaging requires Bun and the locked dependencies in `extension/`. Production requires
+The server requires Linux and Python 3.12+. For the full backend suite, use Docker: some tests require Linux peer
+credentials and separate UIDs. The bridge test uses Node, and the panel test uses Chrome or Chromium and a built
+bundle. Local packaging requires Bun and the locked dependencies in `extension/`. Production requires
 separate Linux accounts, OpenChamber Web 2.11.0 or later with extensions enabled, and a compatible OpenCode server.
 
 ```bash
@@ -57,8 +59,8 @@ python3 scripts/build.py
 python3 -m unittest discover -s tests -v
 ```
 
-Both build commands write packages to a fresh temporary directory and print its location.
-Set `ROOMS_OUTPUT_DIR` to choose a destination.
+`make docker-build` and `python3 scripts/build.py` both update `extension/panel/main.js` and print the package
+location. Set `ROOMS_OUTPUT_DIR` to choose a destination instead of a fresh temporary directory.
 
 ### Static analysis
 
@@ -89,12 +91,12 @@ names; `room1` is not a room ID.
 
 1. Configure the server using [`docs/administration.md`](docs/administration.md).
 
-2. Start the server with OpenRC or systemd as described in the guide. For a foreground run, use the configured
-   owner and socket access group.
+2. Start the server with OpenRC or systemd as described in the guide. For a foreground run from the extracted
+   server directory, use the configured owner and socket access group. Proceed only if `check` reports success.
 
    ```bash
-   ./roomsctl check --config /etc/openchamber-rooms/rooms.json
-   ./roomsctl serve --config /etc/openchamber-rooms/rooms.json
+   sudo -u room1 -g room-members ./roomsctl check --config /etc/openchamber-rooms/rooms.json
+   sudo -u room1 -g room-members ./roomsctl serve --config /etc/openchamber-rooms/rooms.json
    ```
 
 3. In each web instance, open **Settings → Extensions**, upload `rooms-web.zip`, and select **Allow and enable**.

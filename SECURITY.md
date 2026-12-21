@@ -1,21 +1,20 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Scope
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+OpenChamber Rooms is a prototype. This repository does not specify a security support period for any release.
+Check the [validation status](docs/validation.md) before using real data. Install the server and extension from
+the same release and follow the [administration guide](docs/administration.md).
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+Members share the owner's agent permissions and session history. Use separate Linux accounts and invite only
+trusted collaborators. Revocation prevents further access through Rooms; it cannot recall messages or stop work
+already submitted to OpenCode.
 
-## Reporting a Vulnerability
+## Private reports
 
-Use this section to tell people how to report a vulnerability.
+Use **Security → Report a vulnerability** on GitHub if available. Otherwise, contact the repository owner privately
+to agree on a secure channel before sending details. Keep sensitive reports out of public issues and pull requests.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Include the affected release or commit, operating system, OpenChamber and OpenCode versions, connection mode,
+expected behavior and observed impact. Use synthetic data. Omit credentials, browser cookies, private session
+content, project files and database dumps.

@@ -1,7 +1,7 @@
 # Docker build and test environment
 
-Requires Docker Engine with Compose v2 and Make on the host. Python, Node, Bun, and the extension SDK run inside the
-image.
+Run the commands from the repository root. The host needs Docker Engine with Compose v2, Make, Bash and
+`sha256sum`. Python, Node, Bun and the extension SDK run inside the image.
 
 ```bash
 make docker-build
@@ -31,8 +31,9 @@ image tags track their release lines; the image is not a byte-for-byte reproduci
 [`make lint`](../README.md#static-analysis) without mounting the checkout. When adding new source directories, update
 the build context allowlist in `.dockerignore` so the container checks them too.
 
-Image creation requires registry and package-network access. Build and test containers run without network access, using
-the host user's UID/GID. Output files retain that ownership. The builder works on a private copy and exports files
+Image creation requires registry and package-network access. The builder, lint and backend test jobs run without
+network access, using the host user's UID/GID except for the root-only peer identity tests.
+The builder works on a private copy and exports files
 after verification. Reusing an output directory replaces the two archives and their checksum file.
 
 ## Publishing a release
