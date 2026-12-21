@@ -15,6 +15,7 @@ const sent = [];
 let delayed;
 let saved;
 let replyForm;
+let permissionReply;
 let offline = false;
 function assert(ok, message) {
   if (!ok) throw new Error(message);
@@ -38,6 +39,8 @@ function service({op, input}) {
       return rooms.at(-1);
     case "chat.history": return {room, submissions: [], messages: [{role: "user", text: room.sessionId}]};
     case "chat.send": sent.push(input); return {state: "accepted"};
+    case "requests.list": return permissionReply ? [] : [{id: "perm_a", action: "read", resources: ["one.md"]}];
+    case "requests.reply": permissionReply = input; return {resolved: true};
     case "forms.list": return replyForm ? [] : [{
       id: "form_a", title: "Configure", fields: [
         {key: "enabled", type: "boolean"},
@@ -73,6 +76,15 @@ async function run() {
   await waitFor(() => !el("share").disabled, "initial share");
   el("share").click();
   await waitFor(() => el("messages").textContent.includes("ses_a"), "first room");
+  const [allow, reject] = el("requests").querySelectorAll("section button");
+  offline = true;
+  allow.click();
+  assert(allow.disabled && reject.disabled, "permission buttons still enabled");
+  await waitFor(() => !allow.disabled && !reject.disabled, "permission retry");
+  offline = false;
+  reject.click();
+  await waitFor(() => !reject.isConnected, "permission resolution");
+  assert(permissionReply.requestId === "perm_a" && permissionReply.decision === "reject", "incorrect decision");
   const form = el("requests").querySelector("form");
   const [toggle, count] = form.querySelectorAll("input");
   assert(count.disabled && count.parentElement.hidden, "inactive field visible");
@@ -93,6 +105,10 @@ async function run() {
   el("rooms").dispatchEvent(new Event("change"));
   await waitFor(() => el("messages").textContent.includes("ses_a"), "switch");
   delayed();
+  assert(el("prompt").maxLength === 16384, "incorrect prompt length limit");
+  el("prompt").value = "ñ".repeat(8193);
+  el("send").click();
+  assert(el("error").textContent === "Message exceeds 16 KiB." && !sent.length, "oversized prompt accepted");
   el("prompt").value = "Hola, ¿qué tal?";
   el("send").click();
   await waitFor(() => !el("prompt").value, "send");

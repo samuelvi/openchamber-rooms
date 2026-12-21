@@ -9,8 +9,11 @@ import threading
 from .errors import RoomsError, error_payload
 from .identity import peer_identity
 
-MAX_FRAME = 2 * 1024 * 1024
+MAX_FRAME_MIB = 2
+MAX_FRAME = MAX_FRAME_MIB * 1024 * 1024
 MAX_CONNECTIONS = 32
+CONNECTION_TIMEOUT_SECONDS = 15
+PROBE_TIMEOUT_SECONDS = 1
 logger = logging.getLogger(__name__)
 
 
@@ -29,7 +32,7 @@ def reply(line: bytes, actor: str, dispatch) -> bytes:
         result = dispatch(actor, request)
         frame = encode({"ok": True, "data": result})
         if len(frame) > MAX_FRAME:
-            raise RoomsError("INVALID", "response exceeds 2 MiB")
+            raise RoomsError("INVALID", f"response exceeds {MAX_FRAME_MIB} MiB")
         return frame
     except RoomsError as error:
         return encode(error_payload(error))
@@ -40,7 +43,7 @@ def reply(line: bytes, actor: str, dispatch) -> bytes:
 
 def handle_connection(connection: socket.socket, dispatch) -> None:
     with connection:
-        connection.settimeout(15)
+        connection.settimeout(CONNECTION_TIMEOUT_SECONDS)
         try:
             actor = peer_identity(connection).username
             with connection.makefile("rwb") as stream:
@@ -59,7 +62,7 @@ def serve(path, handler) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_socket() and not path.is_symlink():
         with socket.socket(socket.AF_UNIX) as probe:
-            probe.settimeout(1)
+            probe.settimeout(PROBE_TIMEOUT_SECONDS)
             try:
                 probe.connect(str(path))
             except ConnectionRefusedError:

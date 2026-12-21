@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest.mock import patch
@@ -16,13 +17,33 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
 from rooms.errors import RoomsError
+from rooms.server import PROTOCOL_VERSION
+from rooms.transport import MAX_FRAME
 from tests.test_rooms import RoomsTestCase
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class ConsistencyTests(RoomsTestCase):
+    def test_reacquire_and_renew_keep_generation_until_expiry(self):
+        room = self.share_room("user1")
+        args = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
+        with patch("rooms.storage.time.time", return_value=1000) as clock:
+            first = self.call("room1", "specs.acquire", **args)
+            self.assertEqual(first["expiresAt"], 1090)
+            clock.return_value = 1010
+            again = self.call("room1", "specs.acquire", **args)
+            self.assertEqual(again, {**first, "expiresAt": 1100})
+            clock.return_value = 1095
+            renewed = self.call("room1", "specs.renew", **args, token=first["token"])
+            self.assertEqual(renewed, {**first, "previousGeneration": first["generation"], "expiresAt": 1185})
+            clock.return_value = renewed["expiresAt"]
+            next_lease = self.call("user1", "specs.acquire", **args)
+            self.assertEqual(next_lease["generation"], first["generation"] + 1)
+            self.assertNotEqual(next_lease["token"], first["token"])
+
     def test_expired_lease_and_revoked_save_are_rejected(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
+        room = self.share_room("user1")
         args = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
         lease = self.call("user1", "specs.acquire", **args)
         with patch("rooms.storage.time.time", return_value=lease["expiresAt"] + 1), self.assertRaises(RoomsError):
@@ -35,7 +56,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual((self.server.config.projects["main"] / "one.md").read_text(), "# One\n")
 
     def test_cancel_before_dispatch_and_revoke_during_dispatch(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         self.server.store.submission(room["id"], "room1", "cancel", "hello")
         self.call("room1", "chat.cancel", roomId=room["id"], nonce="cancel")
         with self.assertRaises(RoomsError):
@@ -53,7 +74,10 @@ class ConsistencyTests(RoomsTestCase):
 
     @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "Linux required")
     def test_malformed_and_oversized_frames(self):
-        for frame in [b"not-json\n", b"[]" + b" " * (2 * 1024 * 1024) + b"\n"]:
+        contract = json.loads((ROOT / "contracts/v1.json").read_text())
+        self.assertEqual(PROTOCOL_VERSION, contract["version"])
+        self.assertEqual(MAX_FRAME, contract["maxBytes"])
+        for frame in [b"not-json\n", b"[]" + b" " * MAX_FRAME + b"\n"]:
             client, backend = socket.socketpair()
             worker = threading.Thread(target=self.server._connection, args=(backend,))
             worker.start()
@@ -81,11 +105,11 @@ class ConsistencyTests(RoomsTestCase):
     def test_project_must_belong_to_session_directory(self):
         self.server.opencode.sessions["ses_a"]["location"] = {"directory": "/unrelated"}
         with self.assertRaises(RoomsError):
-            self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+            self.share_room()
 
     def test_restart_marks_inflight_delivery_uncertain(self):
         from rooms.storage import Store
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         self.server.store.submission(room["id"], "room1", "restart", "hello")
         self.server.store.transition(room["id"], "room1", "restart", "dispatching")
         self.server.store.close()
@@ -94,7 +118,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(result["state"], "uncertain")
 
     def test_repeated_reopen_keeps_new_members_and_leases(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         args = {"roomId": room["id"]}
         self.call("room1", "rooms.close", **args)
         self.call("room1", "rooms.reopen", **args)
@@ -107,8 +131,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(renewed["generation"], lease["generation"])
 
     def test_membership_revoked_while_waiting_for_forms(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
+        room = self.share_room("user1")
 
         def delayed_forms(session):
             self.call("room1", "rooms.revoke", roomId=room["id"], username="user1")
@@ -120,7 +143,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(error.exception.code, "FORBIDDEN")
 
     def test_reconciliation_is_repeatable_and_never_resends(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         args = {"roomId": room["id"], "nonce": "nonce"}
         with patch.object(self.server.opencode, "prompt", side_effect=RoomsError("OFFLINE")) as send:
             with self.assertRaises(RoomsError):
@@ -134,7 +157,7 @@ class ConsistencyTests(RoomsTestCase):
             send.assert_called_once()
 
     def test_history_contains_only_chat_and_does_not_repeat_all_submissions(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         self.server.opencode.messages = lambda session: [
             {"type": "synthetic", "text": "internal"},
             {"type": "user", "text": "Hello", "files": ["private"]},
@@ -153,7 +176,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(history["submissions"][-1]["nonce"], "29")
 
     def test_spec_listing_and_save_preserve_file_mode(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         root = self.server.config.projects["main"]
         (root / "link.md").symlink_to("one.md")
         (root / "binary.md").write_bytes(b"\xff")
@@ -170,7 +193,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual((root / "one.md").stat().st_mode & 0o777, 0o640)
 
     def test_invalid_inputs_never_reach_opencode(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         invalid_inputs: list[object] = [None, [], False, {"roomId": room["id"], "text": {}, "nonce": "x"}]
         for invalid in invalid_inputs:
             with self.assertRaises(RoomsError) as error:
@@ -179,19 +202,19 @@ class ConsistencyTests(RoomsTestCase):
         self.assertFalse(self.server.opencode.prompts)
 
     def test_share_reopen_and_revocation(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        repeated = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
+        repeated = self.share_room()
         self.assertEqual(room["id"], repeated["id"])
         self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
         self.call("room1", "rooms.close", roomId=room["id"])
         with self.assertRaises(RoomsError):
-            self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+            self.share_room()
         self.call("room1", "rooms.reopen", roomId=room["id"])
         with self.assertRaises(RoomsError):
             self.call("user1", "rooms.get", roomId=room["id"])
 
     def test_concurrent_send_claims_once(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         original = self.server.opencode.prompt
         entered, release = threading.Event(), threading.Event()
 
@@ -217,7 +240,7 @@ class ConsistencyTests(RoomsTestCase):
             self.call("room1", "chat.cancel", roomId=room["id"], nonce="same")
 
     def test_uncertain_send_is_not_resent(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         calls = []
 
         def uncertain(*args):
@@ -232,8 +255,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(len(calls), 1)
 
     def test_lease_holder_and_concurrent_save(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
+        room = self.share_room("user1")
         args = {"roomId": room["id"], "projectId": "main", "path": "./one.md"}
         lease = self.call("room1", "specs.acquire", **args)
         with self.assertRaises(RoomsError):
@@ -274,7 +296,7 @@ class ConsistencyTests(RoomsTestCase):
         environment = dict(os.environ, OPENCHAMBER_SERVICE_PORT=str(port),
                            OPENCHAMBER_SERVICE_TOKEN="test-only",
                            OPENCHAMBER_SERVICE_SOCKETS=json.dumps({"rooms": str(path)}))
-        service = Path(__file__).resolve().parents[1] / "extension/service/main.js"
+        service = ROOT / "extension/service/main.js"
         process = subprocess.Popen(["node", str(service)], env=environment,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
@@ -287,13 +309,22 @@ class ConsistencyTests(RoomsTestCase):
                     if process.poll() is not None or time.monotonic() > deadline:
                         self.fail("Node service did not start")
                     time.sleep(.02)
-            request = urllib.request.Request(
-                f"http://127.0.0.1:{port}/rooms",
-                data=json.dumps({"v": 1, "requestId": "test", "op": "me"}).encode(),
-                headers={"Authorization": "Bearer test-only", "Content-Type": "application/json"},
-            )
+            def post(data):
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/rooms", data=data,
+                    headers={"Authorization": "Bearer test-only", "Content-Type": "application/json"},
+                )
+                return urllib.request.urlopen(request, timeout=2)
+
+            payload = json.dumps({"v": 1, "requestId": "test", "op": "me"}).encode()
+            for data, status in [(b"\xff", 400), (payload.ljust(MAX_FRAME), 413)]:
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    post(data)
+                with error.exception as response:
+                    self.assertEqual(response.code, status)
+                    self.assertEqual(json.load(response)["error"]["code"], "INVALID")
             # The old EOF-based bridge fails this timeout despite receiving a frame.
-            with urllib.request.urlopen(request, timeout=2) as response:
+            with post(payload.ljust(MAX_FRAME - 1)) as response:
                 body = json.load(response)
             self.assertTrue(body["ok"])
             self.assertEqual(body["data"]["username"], pwd.getpwuid(os.getuid()).pw_name)

@@ -62,25 +62,77 @@ class RoomsTestCase(unittest.TestCase):
     def call(self, actor, op, **input):
         return self.server.dispatch(actor, {"v": 1, "requestId": "r", "op": op, "input": input})
 
+    def share_room(self, *members: str) -> dict:
+        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        for username in members:
+            room = self.call("room1", "rooms.invite", roomId=room["id"], username=username)
+        return room
+
 
 class RoomsTests(RoomsTestCase):
     def test_owner_shares_and_member_sees_only_shared_room(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
-        self.assertEqual(self.call("user1", "rooms.list")[0]["id"], room["id"])
-        with self.assertRaises(RoomsError):
+        room = self.share_room("user1")
+        member_room = self.call("user1", "rooms.get", roomId=room["id"])
+        self.assertEqual(member_room, {**room, "role": "member"})
+        self.assertEqual(self.call("user1", "rooms.list"), [member_room])
+        self.assertEqual(self.call("user2", "rooms.list"), [])
+        with self.assertRaises(RoomsError) as forbidden:
             self.call("user2", "rooms.get", roomId=room["id"])
+        self.assertEqual(forbidden.exception.code, "FORBIDDEN")
+        with self.assertRaises(RoomsError) as missing:
+            self.call("user2", "rooms.get", roomId="absent")
+        self.assertEqual(missing.exception.code, "NOT_FOUND")
 
     def test_send_is_idempotent(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
+        room = self.share_room("user1")
         first = self.call("user1", "chat.send", roomId=room["id"], nonce="n", text="hello")
         again = self.call("user1", "chat.send", roomId=room["id"], nonce="n", text="hello")
         self.assertEqual(first["message_id"], again["message_id"])
         self.assertEqual(len(self.server.opencode.prompts), 1)
 
+    def test_message_limit_counts_utf8_bytes(self):
+        room = self.share_room()
+        text = "ñ" * 8192
+        self.call("room1", "chat.send", roomId=room["id"], nonce="fits", text=text)
+        with self.assertRaises(RoomsError) as error:
+            self.call("room1", "chat.send", roomId=room["id"], nonce="large", text=text + "a")
+        self.assertEqual(error.exception.code, "INVALID")
+        self.assertEqual(len(self.server.opencode.prompts), 1)
+
+    def test_submission_permissions_and_terminal_states(self):
+        room = self.share_room("user1", "user2")
+        store = self.server.store
+        store.submission(room["id"], "user1", "n", "hello")
+        with self.assertRaises(RoomsError) as error:
+            self.call("user2", "chat.cancel", roomId=room["id"], nonce="n")
+        self.assertEqual(error.exception.code, "FORBIDDEN")
+        cancelled = self.call("room1", "chat.cancel", roomId=room["id"], nonce="n")
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertEqual(self.call("user1", "chat.cancel", roomId=room["id"], nonce="n"), cancelled)
+        with self.assertRaises(RoomsError) as error:
+            store.transition(room["id"], "user1", "n", "dispatching")
+        self.assertEqual(error.exception.code, "INVALID")
+
+    def test_spec_limit_applies_to_reads_and_writes(self):
+        room = self.share_room()
+        args = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
+        path = self.server.config.projects["main"] / "one.md"
+        text = "ñ" * (128 * 1024)
+        lease = self.call("room1", "specs.acquire", **args)
+        version = self.call("room1", "specs.read", **args)["version"]
+        saved = self.call("room1", "specs.save", **args, **lease, text=text, baseVersion=version)
+        self.assertEqual(saved["text"], text)
+        with self.assertRaises(RoomsError) as write_error:
+            self.call("room1", "specs.save", **args, **lease, text=text + "a", baseVersion=saved["version"])
+        self.assertEqual(write_error.exception.code, "INVALID")
+        self.assertEqual(path.read_bytes(), text.encode())
+        path.write_bytes(text.encode() + b"a")
+        with self.assertRaises(RoomsError) as read_error:
+            self.call("room1", "specs.read", **args)
+        self.assertEqual(read_error.exception.code, "INVALID")
+
     def test_stale_spec_is_rejected(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         lease = self.call("room1", "specs.acquire", projectId="main", path="one.md", roomId=room["id"])
         read = self.call("room1", "specs.read", projectId="main", path="one.md", roomId=room["id"])
         with self.assertRaises(RoomsError) as error:
@@ -98,7 +150,7 @@ class RoomsTests(RoomsTestCase):
         self.assertEqual(saved["text"], "# Changed\n")
 
     def test_path_escape_and_non_member_are_rejected(self):
-        room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
+        room = self.share_room()
         with self.assertRaises(RoomsError):
             self.call("user1", "rooms.get", roomId=room["id"])
         with self.assertRaises(RoomsError):

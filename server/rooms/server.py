@@ -9,10 +9,13 @@ from .opencode import OpenCode, conversation
 from .specs import Specs
 from .storage import Store
 
+PROTOCOL_VERSION = 1
+MAX_FIELD_CHARS = 256
+
 
 def required(data: dict, key: str) -> str:
     value = data.get(key)
-    if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\0" in value:
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_FIELD_CHARS or "\0" in value:
         raise RoomsError("INVALID", f"invalid or missing {key}")
     return value
 
@@ -41,8 +44,8 @@ class RoomsServer:
         transport.handle_connection(connection, self.dispatch)
 
     def dispatch(self, actor: str, request: dict):
-        if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != 1:
-            raise RoomsError("INVALID", "expected a v1 request")
+        if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != PROTOCOL_VERSION:
+            raise RoomsError("INVALID", f"expected a v{PROTOCOL_VERSION} request")
         required(request, "requestId")
         op = required(request, "op")
         data = request.get("input", {})
@@ -124,11 +127,14 @@ class RoomsServer:
             if not self.opencode.reconcile(session_id, submission["message_id"]):
                 raise RoomsError("INVALID", "delivery remains uncertain; no automatic resend")
             return self.store.transition(room_id, actor, nonce, "accepted")
-        if op != "chat.send":
-            raise RoomsError("INVALID", "unknown chat operation")
+        if op == "chat.send":
+            return self._send(room_id, session_id, actor, nonce, text_field(data))
+        raise RoomsError("INVALID", "unknown chat operation")
 
+    def _send(self, room_id: str, session_id: str, actor: str, nonce: str, text: str) -> dict:
+        # Claim the nonce under the lock, then let other clients proceed during the upstream call.
         with self.store.lock:
-            submission = self.store.submission(room_id, actor, nonce, text_field(data))
+            submission = self.store.submission(room_id, actor, nonce, text)
             if submission["state"] == "cancelled":
                 raise RoomsError("INVALID", "submission was cancelled")
             if submission["state"] != "pending":

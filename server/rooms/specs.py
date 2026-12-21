@@ -12,6 +12,11 @@ from .storage import Store
 MAX_SPEC = 256 * 1024
 
 
+def _check_size(content: bytes) -> None:
+    if len(content) > MAX_SPEC:
+        raise RoomsError("INVALID", f"spec is larger than {MAX_SPEC // 1024} KiB")
+
+
 class Specs:
     def __init__(self, roots: dict[str, Path], store: Store, suffix=".md"):
         self.roots = roots
@@ -51,8 +56,7 @@ class Specs:
                 content = stream.read(MAX_SPEC + 1)
         except FileNotFoundError:
             raise RoomsError("NOT_FOUND", "spec file not found") from None
-        if len(content) > MAX_SPEC:
-            raise RoomsError("INVALID", "spec is larger than 256 KiB")
+        _check_size(content)
         try:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
@@ -82,26 +86,25 @@ class Specs:
     def save(self, project, relative, room_id, actor, token, generation, base_version, text):
         # All cooperating writers and membership changes share this lock.
         with self.store.lock:
-            return self._save(project, relative, room_id, actor, token, generation, base_version, text)
+            path, name = self.path(project, relative)
+            lease = self.store.get_lease(project, name, room_id, actor, token)
+            if lease["generation"] != generation or self._snapshot(path)["version"] != base_version:
+                raise RoomsError("STALE_VERSION", "spec changed since it was opened")
+            encoded = text.encode("utf-8")
+            _check_size(encoded)
+            self._replace(path, encoded)
+            return self.read(project, name)
 
-    def _save(self, project, relative, room_id, actor, token, generation, base_version, text):
-        path, name = self.path(project, relative)
-        lease = self.store.get_lease(project, name, room_id, actor, token)
-        if lease["generation"] != generation or self._snapshot(path)["version"] != base_version:
-            raise RoomsError("STALE_VERSION", "spec changed since it was opened")
-        encoded = text.encode("utf-8")
-        if len(encoded) > MAX_SPEC:
-            raise RoomsError("INVALID", "spec is larger than 256 KiB")
-        directory = path.parent
-        fd, temporary = tempfile.mkstemp(prefix=f".{name}.", dir=directory)
+    @staticmethod
+    def _replace(path: Path, content: bytes) -> None:
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
         try:
             with os.fdopen(fd, "wb") as stream:
                 os.fchmod(fd, path.stat().st_mode & 0o777)
-                stream.write(encoded)
+                stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, path)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
-        return self.read(project, name)

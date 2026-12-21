@@ -1,5 +1,9 @@
 import { connectHost } from "@openchamber/sdk";
 
+const PROTOCOL_VERSION = 1;
+// Larger specs need the SDK's byte transport.
+const SDK_BODY_LIMIT_CHARS = 64_000;
+
 export const host = connectHost();
 export const element = <T extends HTMLElement = HTMLElement>(id: string) => {
   const node = document.getElementById(id);
@@ -76,9 +80,8 @@ export class RoomsError extends Error {
 export async function call<K extends keyof Results>(
   op: K, input: Record<string, unknown> = {},
 ): Promise<Results[K]> {
-  const json = JSON.stringify({ v: 1, requestId: crypto.randomUUID(), op, input });
-  // SDK 2.11 limits string bodies to 64,000 characters; a spec can be 256 KiB.
-  const payload = json.length <= 64_000 ? { body: json } : { bytes: new TextEncoder().encode(json) };
+  const json = JSON.stringify({ v: PROTOCOL_VERSION, requestId: crypto.randomUUID(), op, input });
+  const payload = json.length <= SDK_BODY_LIMIT_CHARS ? { body: json } : { bytes: new TextEncoder().encode(json) };
   const result = await host.serviceRequest({ method: "POST", path: "/rooms", ...payload });
   const body = JSON.parse(result.body);
   if (body?.ok !== true) {

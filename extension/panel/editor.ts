@@ -2,9 +2,11 @@ import { call, element, showError, type Lease, type Room } from "./api";
 
 type Target = { roomId: string; projectId: string; path: string };
 type Editor = Target & Lease & { baseVersion: string; original: string; lost: boolean };
+const LEASE_RENEWAL_MS = 30_000;
 const text = element<HTMLTextAreaElement>("spec-text");
 const save = element<HTMLButtonElement>("save-spec");
 const status = element("spec-status");
+const editorPanel = element("editor");
 let editor: Editor | null = null;
 let opening: Target | null = null;
 let renewing = false;
@@ -36,7 +38,7 @@ export function closeEditor() {
   const previous = editor;
   editor = null;
   opening = null;
-  element("editor").classList.add("hidden");
+  editorPanel.classList.add("hidden");
   text.value = "";
   if (previous && !previous.lost) void release(previous);
 }
@@ -57,7 +59,7 @@ export async function openSpec(room: Room, path: string) {
     text.value = spec.text;
     editor = { ...target, ...lease, baseVersion: spec.version, original: text.value, lost: false };
     lease = undefined;
-    element("editor").classList.remove("hidden");
+    editorPanel.classList.remove("hidden");
     element("spec-name").textContent = path;
     save.disabled = false;
     status.textContent = "Reserved for editing.";
@@ -114,4 +116,4 @@ setInterval(async () => {
   } finally {
     renewing = false;
   }
-}, 30000);
+}, LEASE_RENEWAL_MS);

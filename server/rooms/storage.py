@@ -10,6 +10,22 @@ from pathlib import Path
 
 from .errors import RoomsError
 
+MAX_PROMPT_BYTES = 16 * 1024
+RECENT_SUBMISSION_LIMIT = 25
+LEASE_TTL_SECONDS = 90
+SUBMISSION_TRANSITIONS = {
+    "pending": ("dispatching", "cancelled"),
+    "dispatching": ("accepted", "uncertain"),
+    "uncertain": ("accepted",),
+}
+
+VISIBLE_ROOMS = """
+SELECT r.id, r.project_id, r.session_id, r.state, viewer.role AS viewer_role, m.username, m.role
+FROM rooms r
+JOIN members viewer ON viewer.room_id=r.id AND viewer.username=? AND viewer.active=1
+JOIN members m ON m.room_id=r.id AND m.active=1
+"""
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
@@ -103,44 +119,33 @@ class Store:
         return self.room(room_id, owner)
 
     @staticmethod
-    def _room(row: sqlite3.Row, role: str, members: list[dict]) -> dict:
-        return {
-            "id": row["id"], "projectId": row["project_id"],
-            "sessionId": row["session_id"], "state": row["state"],
-            "role": role, "members": members,
-        }
+    def _rooms(rows: sqlite3.Cursor) -> list[dict]:
+        rooms: dict[str, dict] = {}
+        for row in rows:
+            room_id = row["id"]
+            if room_id not in rooms:
+                rooms[room_id] = {
+                    "id": room_id, "projectId": row["project_id"],
+                    "sessionId": row["session_id"], "state": row["state"],
+                    "role": row["viewer_role"], "members": [],
+                }
+            rooms[room_id]["members"].append({"username": row["username"], "role": row["role"]})
+        return list(rooms.values())
 
     @locked
     def room(self, room_id: str, actor: str) -> dict:
-        row = self.db.execute("SELECT * FROM rooms WHERE id=?", (room_id,)).fetchone()
-        if not row:
-            raise RoomsError("NOT_FOUND", "room not found")
-        member = self.db.execute(
-            "SELECT role, active FROM members WHERE room_id=? AND username=?",
-            (room_id, actor),
-        ).fetchone()
-        if not member or not member["active"]:
+        rows = self.db.execute(VISIBLE_ROOMS + "WHERE r.id=? ORDER BY m.username", (actor, room_id))
+        rooms = self._rooms(rows)
+        if rooms:
+            return rooms[0]
+        if self.db.execute("SELECT 1 FROM rooms WHERE id=?", (room_id,)).fetchone():
             raise RoomsError("FORBIDDEN", "not a room member")
-        members = self.db.execute(
-            "SELECT username, role FROM members WHERE room_id=? AND active=1",
-            (room_id,),
-        ).fetchall()
-        return self._room(row, member["role"], [dict(m) for m in members])
+        raise RoomsError("NOT_FOUND", "room not found")
 
     @locked
     def list_rooms(self, actor: str) -> list[dict]:
-        rows = self.db.execute(
-            "SELECT r.*, viewer.role AS viewer_role, m.username, m.role FROM rooms r "
-            "JOIN members viewer ON viewer.room_id=r.id AND viewer.username=? AND viewer.active=1 "
-            "JOIN members m ON m.room_id=r.id AND m.active=1 "
-            "ORDER BY r.created_at DESC, r.id, m.username", (actor,)
-        )
-        rooms = {}
-        for row in rows:
-            if row["id"] not in rooms:
-                rooms[row["id"]] = self._room(row, row["viewer_role"], [])
-            rooms[row["id"]]["members"].append({"username": row["username"], "role": row["role"]})
-        return list(rooms.values())
+        rows = self.db.execute(VISIBLE_ROOMS + "ORDER BY r.created_at DESC, r.id, m.username", (actor,))
+        return self._rooms(rows)
 
     def require_owner(self, room_id: str, actor: str) -> dict:
         room = self.room(room_id, actor)
@@ -205,21 +210,31 @@ class Store:
             self._audit(actor, "room.reopen", room_id)
         return self.room(room_id, actor)
 
+    def _find_submission(self, room_id: str, nonce: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM submissions WHERE room_id=? AND nonce=?", (room_id, nonce)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _require_submission(self, room_id: str, nonce: str) -> dict:
+        submission = self._find_submission(room_id, nonce)
+        if submission is None:
+            raise RoomsError("NOT_FOUND", "submission not found")
+        return submission
+
     @locked
     def submission(self, room_id: str, actor: str, nonce: str, text: str) -> dict:
         self.require_active(room_id, actor)
-        if not text.strip() or len(text.encode()) > 16 * 1024:
-            raise RoomsError("INVALID", "message must be non-empty and <= 16 KiB")
+        if not text.strip() or len(text.encode()) > MAX_PROMPT_BYTES:
+            raise RoomsError("INVALID", f"message must be non-empty and <= {MAX_PROMPT_BYTES // 1024} KiB")
         with self.db:
-            current = self.db.execute(
-                "SELECT * FROM submissions WHERE room_id=? AND nonce=?", (room_id, nonce)
-            ).fetchone()
+            current = self._find_submission(room_id, nonce)
             if current:
                 if current["actor"] != actor:
                     raise RoomsError("FORBIDDEN", "nonce belongs to another author")
                 if current["text"] != text:
                     raise RoomsError("INVALID", "nonce already used with different text")
-                return dict(current)
+                return current
             message_id = "msg_" + uuid.uuid4().hex
             now = time.time()
             self.db.execute(
@@ -227,14 +242,14 @@ class Store:
                 (room_id, nonce, actor, message_id, text, "pending", now, now),
             )
             self._audit(actor, "chat.send", room_id)
-        return self.submission_by_nonce(room_id, actor, nonce)
+        return self._require_submission(room_id, nonce)
 
     @locked
     def submissions(self, room_id: str, actor: str) -> list[dict]:
         self.require_active(room_id, actor)
         rows = self.db.execute(
-            "SELECT * FROM submissions WHERE room_id=? AND actor=? ORDER BY created_at DESC LIMIT 25",
-            (room_id, actor),
+            "SELECT * FROM submissions WHERE room_id=? AND actor=? ORDER BY created_at DESC LIMIT ?",
+            (room_id, actor, RECENT_SUBMISSION_LIMIT),
         ).fetchall()
         return [dict(row) for row in reversed(rows)]
 
@@ -242,35 +257,25 @@ class Store:
     def transition(self, room_id: str, actor: str, nonce: str, state: str) -> dict:
         room = self.require_active(room_id, actor)
         with self.db:
-            row = self.db.execute(
-                "SELECT * FROM submissions WHERE room_id=? AND nonce=?", (room_id, nonce)
-            ).fetchone()
-            if not row:
-                raise RoomsError("NOT_FOUND", "submission not found")
+            row = self._require_submission(room_id, nonce)
             if row["actor"] != actor and not (
                 room["role"] == "owner" and state == "cancelled"
             ):
                 raise RoomsError("FORBIDDEN", "only the author can confirm this submission")
-            allowed = {
-                "pending": {"dispatching", "cancelled"},
-                "dispatching": {"accepted", "uncertain"},
-                "uncertain": {"accepted"},
-                "accepted": set(),
-                "cancelled": set(),
-            }
             if state == row["state"]:
-                return dict(row)
-            if state not in allowed.get(row["state"], set()):
+                return row
+            if state not in SUBMISSION_TRANSITIONS.get(row["state"], ()):
                 raise RoomsError("INVALID", "invalid submission transition")
+            now = time.time()
             self.db.execute(
                 "UPDATE submissions SET state=?, updated_at=? WHERE room_id=? AND nonce=?",
-                (state, time.time(), room_id, nonce),
+                (state, now, room_id, nonce),
             )
-        return self.submission_by_nonce(room_id, actor, nonce)
+        return {**row, "state": state, "updated_at": now}
 
     def finish_dispatch(self, room_id, nonce, state):
         """Record an already-started upstream call, even if access was revoked meanwhile."""
-        if state not in {"accepted", "uncertain"}:
+        if state not in SUBMISSION_TRANSITIONS["dispatching"]:
             raise ValueError("invalid dispatch result")
         with self.lock, self.db:
             self.db.execute(
@@ -281,51 +286,43 @@ class Store:
     @locked
     def submission_by_nonce(self, room_id: str, actor: str, nonce: str) -> dict:
         self.require_active(room_id, actor)
-        row = self.db.execute(
-            "SELECT * FROM submissions WHERE room_id=? AND nonce=?", (room_id, nonce)
-        ).fetchone()
-        if not row:
-            raise RoomsError("NOT_FOUND", "submission not found")
-        return dict(row)
+        return self._require_submission(room_id, nonce)
 
-    def acquire_lease(self, project_id, path, room_id, actor, ttl=90):
-        token = uuid.uuid4().hex
+    def _extend_lease(self, lease: sqlite3.Row, expires_at: float) -> dict:
+        self.db.execute(
+            "UPDATE leases SET expires_at=? WHERE project_id=? AND path=? AND token=?",
+            (expires_at, lease["project_id"], lease["path"], lease["token"]),
+        )
+        return {"token": lease["token"], "generation": lease["generation"], "expiresAt": expires_at}
+
+    def acquire_lease(self, project_id, path, room_id, actor, ttl=LEASE_TTL_SECONDS):
         with self.lock, self.db:
             self.require_active(room_id, actor)
             now = time.time()
+            expires_at = now + ttl
             current = self.db.execute(
                 "SELECT * FROM leases WHERE project_id=? AND path=?", (project_id, path)
             ).fetchone()
             if current and current["expires_at"] > now:
                 if current["room_id"] != room_id or current["username"] != actor:
                     raise RoomsError("LOCKED", "file is reserved by another editor")
-                self.db.execute(
-                    "UPDATE leases SET expires_at=? WHERE project_id=? AND path=?",
-                    (now + ttl, project_id, path),
-                )
-                return {"token": current["token"], "generation": current["generation"],
-                        "expiresAt": now + ttl}
+                return self._extend_lease(current, expires_at)
+            token = uuid.uuid4().hex
             generation = (current["generation"] + 1) if current else 1
             self.db.execute(
                 "INSERT INTO leases VALUES(?,?,?,?,?,?,?) "
                 "ON CONFLICT(project_id,path) DO UPDATE SET room_id=excluded.room_id,"
                 "username=excluded.username,token=excluded.token,generation=excluded.generation,"
                 "expires_at=excluded.expires_at",
-                (project_id, path, room_id, actor, token, generation, now + ttl),
+                (project_id, path, room_id, actor, token, generation, expires_at),
             )
-        return {"token": token, "generation": generation, "expiresAt": now + ttl}
+        return {"token": token, "generation": generation, "expiresAt": expires_at}
 
-    @locked
-    def renew_lease(self, project_id, path, room_id, actor, token, ttl=90):
-        lease = self.get_lease(project_id, path, room_id, actor, token)
-        expires = time.time() + ttl
-        with self.db:
-            self.db.execute(
-                "UPDATE leases SET expires_at=? WHERE project_id=? AND path=? AND token=?",
-                (expires, project_id, path, token),
-            )
-        return {"token": token, "generation": lease["generation"],
-                "previousGeneration": lease["generation"], "expiresAt": expires}
+    def renew_lease(self, project_id, path, room_id, actor, token, ttl=LEASE_TTL_SECONDS):
+        with self.lock, self.db:
+            lease = self.get_lease(project_id, path, room_id, actor, token)
+            renewed = self._extend_lease(lease, time.time() + ttl)
+            return {**renewed, "previousGeneration": lease["generation"]}
 
     @locked
     def get_lease(self, project_id, path, room_id, actor, token):

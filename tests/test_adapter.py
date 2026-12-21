@@ -54,6 +54,12 @@ class AdapterTests(unittest.TestCase):
             adapter = OpenCode(f"http://127.0.0.1:{server.server_port}")
             self.assertEqual(adapter.messages("ses_test"), [{"id": "old"}, {"id": "new"}])
             self.assertEqual(adapter.permissions("ses_test"), [])
+            self.assertEqual(adapter.forms("ses_test"), [])
+            self.assertEqual(requests, [
+                "/api/session/ses_test/message?limit=100&order=desc",
+                "/api/session/ses_test/permission",
+                "/api/session/ses_test/form",
+            ])
             adapter.prompt("ses_test", "msg_test", "hello")
             self.assertEqual(requests[-1], {"id": "msg_test", "text": "hello"})
         finally:

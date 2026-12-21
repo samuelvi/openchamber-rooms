@@ -1,5 +1,9 @@
 import { call, showError, type Answer, type Field, type Form, type Permission } from "./api";
 
+type Control = HTMLInputElement | HTMLSelectElement;
+type FormControl = { field: Field; control: Control; label: HTMLLabelElement };
+const DECISIONS = { once: "Allow once", reject: "Reject" };
+
 function active(field: Field, answer: Record<string, Answer>) {
   return (field.when ?? []).every((condition) => {
     const current = answer[condition.key];
@@ -11,124 +15,133 @@ function active(field: Field, answer: Record<string, Answer>) {
   });
 }
 
+function createControl(field: Field): Control {
+  if (field.options) {
+    const select = document.createElement("select");
+    select.multiple = field.type === "multiselect";
+    if (!select.multiple) select.add(new Option("Select…", ""));
+    for (const option of field.options) {
+      const entry = new Option(option.label, option.value);
+      entry.selected = Array.isArray(field.default) ? field.default.includes(option.value) : field.default === option.value;
+      select.add(entry);
+    }
+    return select;
+  }
+
+  const input = document.createElement("input");
+  input.type = field.type === "boolean" ? "checkbox" :
+    ["number", "integer"].includes(field.type) ? "number" :
+    field.format === "email" ? "email" : field.format === "uri" ? "url" : "text";
+  input.step = field.type === "integer" ? "1" : "any";
+  if (field.minimum !== undefined) input.min = String(field.minimum);
+  if (field.maximum !== undefined) input.max = String(field.maximum);
+  if (field.minLength !== undefined) input.minLength = field.minLength;
+  if (field.maxLength !== undefined) input.maxLength = field.maxLength;
+  input.placeholder = field.placeholder || "";
+  input.value = field.default === undefined ? "" : String(field.default);
+  input.checked = field.default === true;
+  return input;
+}
+
+function fieldValue(field: Field, control: Control): Answer | undefined {
+  if (field.hidden) return field.default;
+  if (field.type === "multiselect") {
+    return Array.from((control as HTMLSelectElement).selectedOptions, option => option.value);
+  }
+  if (field.type === "boolean") return (control as HTMLInputElement).checked;
+  if (field.type === "number" || field.type === "integer") return control.value === "" ? undefined : Number(control.value);
+  return control.value || undefined;
+}
+
+function collectAnswers(controls: FormControl[]) {
+  const answer: Record<string, Answer> = Object.create(null);
+  // Conditions can reference answers from earlier fields, including hidden defaults.
+  for (const { field, control, label } of controls) {
+    const enabled = active(field, answer);
+    const visible = enabled && !field.hidden;
+    label.hidden = !visible;
+    control.disabled = !visible;
+    control.required = visible && !!field.required && field.type !== "boolean";
+    const current = fieldValue(field, control);
+    if (enabled && current !== undefined) answer[field.key] = current;
+  }
+  return answer;
+}
+
+async function reply(container: HTMLElement, section: HTMLElement, op: "requests.reply" | "forms.reply",
+                     input: Record<string, unknown>) {
+  const buttons = section.querySelectorAll("button");
+  for (const button of buttons) button.disabled = true;
+  try {
+    await call(op, input);
+    section.remove();
+    delete container.dataset.signature;
+  } catch (error) {
+    for (const button of buttons) button.disabled = false;
+    showError(error);
+  }
+}
+
+function renderPermission(container: HTMLElement, roomId: string, permission: Permission) {
+  const section = document.createElement("section");
+  const text = document.createElement("p");
+  text.textContent = `${permission.action}: ${(permission.resources || []).join(", ")}`;
+  section.append(text);
+  for (const [decision, label] of Object.entries(DECISIONS)) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => void reply(container, section, "requests.reply", {
+      roomId, requestId: permission.id, decision,
+    });
+    section.append(button);
+  }
+  container.append(section);
+}
+
+function renderForm(container: HTMLElement, roomId: string, item: Form) {
+  const form = document.createElement("form");
+  const title = document.createElement("h3");
+  title.textContent = item.title;
+  form.append(title);
+  const controls: FormControl[] = [];
+  let unsupported = false;
+  for (const field of item.fields) {
+    const label = document.createElement("label");
+    label.textContent = `${field.title || field.key}${field.description ? ` — ${field.description}` : ""} `;
+    if (field.type === "external" || field.custom) {
+      unsupported = true;
+      label.append("Complete this form in the original OpenCode interface.");
+    } else {
+      const control = createControl(field);
+      controls.push({ field, control, label });
+      label.append(control);
+    }
+    form.append(label);
+  }
+
+  const submit = document.createElement("button");
+  submit.textContent = "Submit answers";
+  submit.disabled = unsupported;
+  submit.type = "submit";
+  form.append(submit);
+  if (!unsupported) {
+    collectAnswers(controls);
+    form.oninput = () => { collectAnswers(controls); };
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (unsupported) return;
+    const answer = collectAnswers(controls);
+    if (form.reportValidity()) void reply(container, form, "forms.reply", { roomId, formId: item.id, answer });
+  };
+  container.append(form);
+}
+
 export function renderRequests(container: HTMLElement, roomId: string, permissions: Permission[], forms: Form[]) {
   const signature = JSON.stringify([roomId, permissions, forms]);
   if (container.dataset.signature === signature) return;
   container.dataset.signature = signature;
   container.replaceChildren();
-  for (const permission of permissions) {
-    const section = document.createElement("section");
-    const text = document.createElement("p");
-    text.textContent = `${permission.action}: ${(permission.resources || []).join(", ")}`;
-    section.append(text);
-    for (const decision of ["once", "reject"]) {
-      const button = document.createElement("button");
-      button.textContent = decision === "once" ? "Allow once" : "Reject";
-      button.onclick = async () => {
-        const buttons = section.querySelectorAll("button");
-        for (const item of buttons) item.disabled = true;
-        try {
-          await call("requests.reply", { roomId, requestId: permission.id, decision });
-          section.remove();
-          delete container.dataset.signature;
-        } catch (error) {
-          for (const item of buttons) item.disabled = false;
-          showError(error);
-        }
-      };
-      section.append(button);
-    }
-    container.append(section);
-  }
-  for (const item of forms) {
-    const form = document.createElement("form");
-    const title = document.createElement("h3");
-    title.textContent = item.title;
-    form.append(title);
-    type Control = HTMLInputElement | HTMLSelectElement;
-    const controls: { field: Field; control: Control; label: HTMLLabelElement }[] = [];
-    const value = (field: Field, control: Control): Answer | undefined => {
-      if (field.type === "multiselect") {
-        return Array.from((control as HTMLSelectElement).selectedOptions).map(option => option.value);
-      }
-      if (field.type === "boolean") return (control as HTMLInputElement).checked;
-      if (field.type === "number" || field.type === "integer") return control.value === "" ? undefined : Number(control.value);
-      return control.value || undefined;
-    };
-    const collect = () => {
-      const answer: Record<string, Answer> = Object.create(null);
-      for (const { field, control, label } of controls) {
-        const enabled = active(field, answer);
-        label.hidden = !enabled || !!field.hidden;
-        control.disabled = !enabled || !!field.hidden;
-        control.required = enabled && !field.hidden && !!field.required && field.type !== "boolean";
-        const current = field.hidden ? field.default : value(field, control);
-        if (enabled && current !== undefined) answer[field.key] = current;
-      }
-      return answer;
-    };
-    let unsupported = false;
-    for (const field of item.fields) {
-      const label = document.createElement("label");
-      label.textContent = `${field.title || field.key}${field.description ? ` — ${field.description}` : ""} `;
-      if (field.type === "external" || field.custom) {
-        unsupported = true;
-        label.append("Complete this form in the original OpenCode interface.");
-        form.append(label);
-        continue;
-      }
-      let control: Control;
-      if (field.options) {
-        const select = document.createElement("select");
-        select.multiple = field.type === "multiselect";
-        if (!select.multiple) select.add(new Option("Select…", ""));
-        for (const option of field.options) {
-          const entry = new Option(option.label, option.value);
-          entry.selected = Array.isArray(field.default) ? field.default.includes(option.value) : field.default === option.value;
-          select.add(entry);
-        }
-        control = select;
-      } else {
-        const input = document.createElement("input");
-        input.type = field.type === "boolean" ? "checkbox" :
-          ["number", "integer"].includes(field.type) ? "number" :
-          field.format === "email" ? "email" : field.format === "uri" ? "url" : "text";
-        input.step = field.type === "integer" ? "1" : "any";
-        if (field.minimum !== undefined) input.min = String(field.minimum);
-        if (field.maximum !== undefined) input.max = String(field.maximum);
-        if (field.minLength !== undefined) input.minLength = field.minLength;
-        if (field.maxLength !== undefined) input.maxLength = field.maxLength;
-        input.placeholder = field.placeholder || "";
-        input.value = field.default === undefined ? "" : String(field.default);
-        input.checked = field.default === true;
-        control = input;
-      }
-      controls.push({ field, control, label });
-      label.append(control);
-      form.append(label);
-    }
-    const submit = document.createElement("button");
-    submit.textContent = "Submit answers";
-    submit.disabled = unsupported;
-    submit.type = "submit";
-    form.append(submit);
-    if (!unsupported) {
-      collect();
-      form.oninput = () => { collect(); };
-      form.onsubmit = async event => {
-        event.preventDefault();
-        const answer = collect();
-        if (!form.reportValidity()) return;
-        submit.disabled = true;
-        try {
-          await call("forms.reply", { roomId, formId: item.id, answer });
-          form.remove();
-          delete container.dataset.signature;
-        } catch (error) { submit.disabled = false; showError(error); }
-      };
-    } else {
-      form.onsubmit = event => event.preventDefault();
-    }
-    container.append(form);
-  }
+  for (const permission of permissions) renderPermission(container, roomId, permission);
+  for (const form of forms) renderForm(container, roomId, form);
 }

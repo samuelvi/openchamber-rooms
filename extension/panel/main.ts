@@ -1,14 +1,24 @@
-import { call, element, host, RoomsError, showError, type History, type Room } from "./api";
+import { call, element, host, RoomsError, showError, type History, type Room, type Submission } from "./api";
 import { closeEditor, confirmDiscard, dirty, openSpec } from "./editor";
 import { renderRequests } from "./requests";
+
+const REFRESH_INTERVAL_MS = 5_000;
+const SCROLL_THRESHOLD_PX = 32;
 
 const rooms = element<HTMLSelectElement>("rooms");
 const projects = element<HTMLSelectElement>("project");
 const prompt = element<HTMLTextAreaElement>("prompt");
+// The textarea caps ASCII input. Multibyte text can reach the same byte budget sooner.
+const MAX_PROMPT_BYTES = prompt.maxLength;
 const send = element<HTMLButtonElement>("send");
 const check = element<HTMLButtonElement>("check-send");
 const share = element<HTMLButtonElement>("share");
 const status = element("status");
+const sendStatus = element("send-status");
+const shareTarget = element("share-target");
+const messageList = element("messages");
+const requestPanel = element("requests");
+const specList = element("specs");
 const actions = {
   invite: "rooms.invite", revoke: "rooms.revoke",
   "close-room": "rooms.close", "reopen-room": "rooms.reopen",
@@ -26,6 +36,10 @@ let lastHistory = "";
 type Pending = { roomId: string; nonce: string; text: string };
 const pending = new Map<string, Pending>();
 const busy = new Set<string>();
+
+function isFinal(state: Submission["state"]) {
+  return state === "accepted" || state === "cancelled";
+}
 
 function updateControls() {
   const active = selected?.state === "active";
@@ -45,12 +59,12 @@ function updateControls() {
 function selectRoom(room?: Room) {
   if (selected?.id !== room?.id || selected?.state !== room?.state) {
     closeEditor();
-    element("messages").replaceChildren();
+    messageList.replaceChildren();
     lastHistory = "";
-    element("requests").replaceChildren();
-    delete element("requests").dataset.signature;
-    element("specs").replaceChildren();
-    element("send-status").textContent = "";
+    requestPanel.replaceChildren();
+    delete requestPanel.dataset.signature;
+    specList.replaceChildren();
+    sendStatus.textContent = "";
     prompt.value = room ? pending.get(room.id)?.text ?? "" : "";
   }
   selected = room;
@@ -64,23 +78,22 @@ function renderHistory(history: History) {
     ? submissions.find(item => item.nonce === last.nonce && item.actor === username)
     : submissions.find(item => item.actor === username && item.state === "uncertain");
   if (submission && !busy.has(room.id)) {
-    if (submission.state === "accepted" || submission.state === "cancelled") {
+    if (isFinal(submission.state)) {
       pending.delete(room.id);
       if (prompt.value === submission.text) prompt.value = "";
     } else if (!last && !prompt.value) {
       pending.set(room.id, { roomId: room.id, nonce: submission.nonce, text: submission.text });
       prompt.value = submission.text;
     }
-    element("send-status").textContent = submission.state;
+    sendStatus.textContent = submission.state;
     updateControls();
   }
   status.textContent = `${room.members.map(member => member.username).join(", ")} · ${messages.length} messages`;
   const signature = JSON.stringify(messages);
   if (signature === lastHistory) return;
   lastHistory = signature;
-  const container = element("messages");
-  const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 32;
-  container.replaceChildren(...messages.map(message => {
+  const atBottom = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < SCROLL_THRESHOLD_PX;
+  messageList.replaceChildren(...messages.map(message => {
     const node = document.createElement("article");
     node.className = "message";
     const role = document.createElement("strong");
@@ -88,7 +101,7 @@ function renderHistory(history: History) {
     node.append(role, document.createTextNode(`\n${message.text}`));
     return node;
   }));
-  if (atBottom) container.scrollTop = container.scrollHeight;
+  if (atBottom) messageList.scrollTop = messageList.scrollHeight;
 }
 
 async function refresh(preferred = rooms.value) {
@@ -123,15 +136,15 @@ async function refresh(preferred = rooms.value) {
       showError(result.reason);
     }
     if (history.status === "fulfilled") renderHistory(history.value);
-    if (requests.status === "fulfilled") renderRequests(element("requests"), room.id, ...requests.value);
+    if (requests.status === "fulfilled") renderRequests(requestPanel, room.id, ...requests.value);
     if (specs.status !== "fulfilled") return;
-    element("specs").replaceChildren(...specs.value.map(spec => {
+    specList.replaceChildren(...specs.value.map(spec => {
       const button = document.createElement("button");
       button.textContent = spec.name;
       button.onclick = () => void openSpec(room, spec.name);
       return button;
     }));
-    if (!specs.value.length) element("specs").textContent = "No specs.";
+    if (!specs.value.length) specList.textContent = "No specs.";
   } catch (error) {
     if (id !== refreshId) return;
     if (error instanceof RoomsError && error.code === "FORBIDDEN") selectRoom();
@@ -145,7 +158,7 @@ host.onItem(item => {
   const target = item && "kind" in item && item.kind === "session" && item.action === "share-session"
     ? item : null;
   sessionId = target?.sessionId ?? null;
-  element("share-target").textContent = target
+  shareTarget.textContent = target
     ? `Share: ${target.sessionTitle || target.sessionId}` : "Choose Share in Rooms on a session.";
   updateControls();
 });
@@ -164,7 +177,7 @@ share.onclick = async () => {
     const room = await call("rooms.share", { projectId: projects.value, sessionId: target });
     if (sessionId !== target) return;
     sessionId = null;
-    element("share-target").textContent = `Shared ${target}`;
+    shareTarget.textContent = `Shared ${target}`;
     selectRoom(room);
     await refresh(room.id);
   } catch (error) { showError(error); }
@@ -193,8 +206,8 @@ async function submit(op: "chat.send" | "chat.confirm") {
   let item = pending.get(roomId);
   if (!item) {
     if (op === "chat.confirm" || !prompt.value.trim()) return;
-    if (new TextEncoder().encode(prompt.value).length > 16 * 1024) {
-      showError("Message exceeds 16 KiB.");
+    if (new TextEncoder().encode(prompt.value).length > MAX_PROMPT_BYTES) {
+      showError(`Message exceeds ${MAX_PROMPT_BYTES / 1024} KiB.`);
       return;
     }
     item = { roomId, nonce: crypto.randomUUID(), text: prompt.value };
@@ -204,9 +217,9 @@ async function submit(op: "chat.send" | "chat.confirm") {
   updateControls();
   try {
     const result = await call(op, item);
-    if (result.state === "accepted" || result.state === "cancelled") pending.delete(roomId);
+    if (isFinal(result.state)) pending.delete(roomId);
     if (selected?.id !== roomId) return;
-    element("send-status").textContent = result.state;
+    sendStatus.textContent = result.state;
     if (result.state === "accepted") prompt.value = "";
     await refresh();
   } catch (error) {
@@ -255,4 +268,4 @@ host.onReady(context => {
 
 setInterval(() => {
   if (username && !document.hidden && !refreshing && !element<HTMLDialogElement>("discard").open) void refresh();
-}, 5000);
+}, REFRESH_INTERVAL_MS);

@@ -13,6 +13,8 @@ from .errors import RoomsError
 MAX_UPSTREAM_BYTES = 16 * 1024 * 1024
 MAX_CHAT_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 128 * 1024
+HISTORY_LIMIT = 100
+HTTP_ERROR_CODES = {400: "INVALID", 404: "NOT_FOUND", 409: "ALREADY_RESOLVED"}
 
 
 def conversation(messages: list[dict]) -> list[dict]:
@@ -79,27 +81,32 @@ class OpenCode:
                     raise RoomsError("OFFLINE", "OpenCode response too large")
                 return json.loads(payload) if payload else None
         except urllib.error.HTTPError as error:
-            code = {400: "INVALID", 404: "NOT_FOUND", 409: "ALREADY_RESOLVED"}.get(error.code, "OFFLINE")
+            code = HTTP_ERROR_CODES.get(error.code, "OFFLINE")
             error.close()
             raise RoomsError(code, f"OpenCode returned HTTP {error.code}") from error
         except (OSError, http.client.HTTPException, ValueError) as error:
             raise RoomsError("OFFLINE", "OpenCode is unavailable or returned invalid JSON") from error
 
+    def _session_path(self, session_id: str) -> str:
+        return f"/api/session/{self.identifier(session_id)}"
+
+    def _get_list(self, path: str) -> list[dict]:
+        return self.data(self.request("GET", path))
+
     def session(self, session_id):
-        session = self.data(self.request("GET", f"/api/session/{self.identifier(session_id)}"), dict)
+        session = self.data(self.request("GET", self._session_path(session_id)), dict)
         if session.get("id") != session_id:
             raise RoomsError("OFFLINE", "unexpected OpenCode session")
         return session
 
     def messages(self, session_id):
         # Show a bounded recent window, oldest first within that window.
-        return list(reversed(self.data(self.request(
-            "GET", f"/api/session/{self.identifier(session_id)}/message?limit=100&order=desc"
-        ))))
+        path = f"{self._session_path(session_id)}/message?limit={HISTORY_LIMIT}&order=desc"
+        return list(reversed(self._get_list(path)))
 
     def prompt(self, session_id, message_id, text):
         payload = self.request(
-            "POST", f"/api/session/{self.identifier(session_id)}/prompt",
+            "POST", f"{self._session_path(session_id)}/prompt",
             {"id": message_id, "text": text},
         )
         if self.data(payload, dict).get("id") != message_id:
@@ -107,30 +114,27 @@ class OpenCode:
         return payload
 
     def permission_reply(self, session_id, request_id, decision):
-        return self.request(
-            "POST", f"/api/session/{self.identifier(session_id)}/permission/{self.identifier(request_id)}/reply",
-            {"decision": decision},
-        )
+        path = f"{self._session_path(session_id)}/permission/{self.identifier(request_id)}/reply"
+        return self.request("POST", path, {"decision": decision})
 
     def permissions(self, session_id):
-        return self.data(self.request("GET", f"/api/session/{self.identifier(session_id)}/permission"))
+        return self._get_list(f"{self._session_path(session_id)}/permission")
 
     def forms(self, session_id):
-        return self.data(self.request("GET", f"/api/session/{self.identifier(session_id)}/form"))
+        return self._get_list(f"{self._session_path(session_id)}/form")
 
     def form_reply(self, session_id, form_id, answer):
-        return self.request("POST",
-                            f"/api/session/{self.identifier(session_id)}/form/{self.identifier(form_id)}/reply",
-                            {"answer": answer})
+        path = f"{self._session_path(session_id)}/form/{self.identifier(form_id)}/reply"
+        return self.request("POST", path, {"answer": answer})
 
     def reconcile(self, session_id, message_id):
-        session_id = self.identifier(session_id)
+        path = self._session_path(session_id)
         message_id = self.identifier(message_id)
         try:
-            payload = self.request("GET", f"/api/session/{session_id}/message/{message_id}")
+            payload = self.request("GET", f"{path}/message/{message_id}")
             return self.data(payload, dict).get("id") == message_id
         except RoomsError as error:
             if error.code != "NOT_FOUND":
                 raise
-        inbox = self.data(self.request("GET", f"/api/session/{session_id}/inbox"))
+        inbox = self._get_list(f"{path}/inbox")
         return any(item.get("id") == message_id for item in inbox)
