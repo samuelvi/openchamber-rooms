@@ -17,7 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
 from rooms.errors import RoomsError
-from rooms.server import PROTOCOL_VERSION
+from rooms.server import PROTOCOL_VERSION, RoomsServer
 from rooms.transport import MAX_FRAME
 from tests.test_rooms import RoomsTestCase
 
@@ -108,12 +108,12 @@ class ConsistencyTests(RoomsTestCase):
             self.share_room()
 
     def test_restart_marks_inflight_delivery_uncertain(self):
-        from rooms.storage import Store
         room = self.share_room()
         self.server.store.submission(room["id"], "room1", "restart", "hello")
         self.server.store.transition(room["id"], "room1", "restart", "dispatching")
-        self.server.store.close()
-        self.server.store = Store(self.server.config.database_path)
+        self.server.store.db.close()
+        self.server.store.process_lock.close()
+        self.server = RoomsServer(self.server.config, self.server.opencode)
         result = self.server.store.submission_by_nonce(room["id"], "room1", "restart")
         self.assertEqual(result["state"], "uncertain")
 

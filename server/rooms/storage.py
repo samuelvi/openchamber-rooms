@@ -85,10 +85,6 @@ class Store:
         self.db.execute("UPDATE submissions SET state='uncertain' WHERE state='dispatching'")
         self.db.commit()
 
-    def close(self) -> None:
-        self.db.close()
-        self.process_lock.close()
-
     def _audit(self, actor: str, action: str, target: str, result: str = "ok"):
         self.db.execute(
             "INSERT INTO audit(actor, action, target, result, created_at) VALUES(?,?,?,?,?)",

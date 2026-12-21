@@ -29,7 +29,8 @@ class PeerIdentityTests(unittest.TestCase):
             upstream = FakeOpenCode()
             upstream.sessions["ses_a"]["location"] = {"directory": folder}
             server = RoomsServer(config, upstream)
-            self.addCleanup(server.store.close)
+            self.addCleanup(server.store.process_lock.close)
+            self.addCleanup(server.store.db.close)
             with socket.socket(socket.AF_UNIX) as listener:
                 listener.bind(str(path))
                 listener.listen()

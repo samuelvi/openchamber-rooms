@@ -26,13 +26,6 @@ class FakeOpenCode:
         self.session(session_id)
         return [{"role": "user", "text": "synthetic"}]
 
-    def permissions(self, session_id):
-        self.session(session_id)
-        return []
-
-    def permission_reply(self, session_id, request_id, decision):
-        self.session(session_id)
-
     def prompt(self, session_id, message_id, text):
         self.session(session_id)
         self.prompts.append((session_id, message_id, text))
@@ -56,7 +49,8 @@ class RoomsTestCase(unittest.TestCase):
         self.server.opencode.sessions["ses_a"]["location"] = {"directory": str(root)}
 
     def tearDown(self):
-        self.server.store.close()
+        self.server.store.db.close()
+        self.server.store.process_lock.close()
         self.temp.cleanup()
 
     def call(self, actor, op, **input):
