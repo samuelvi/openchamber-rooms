@@ -20,13 +20,18 @@ def conversation(messages: list[dict]) -> list[dict]:
     for message in reversed(messages):
         role = message.get("type")
         if role == "user":
-            text = message.get("text", "")
+            text = message.get("text")
         elif role == "assistant":
-            text = "\n".join(part["text"] for part in message.get("content", [])
-                             if part.get("type") == "text")
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            text = "\n".join(
+                part["text"] for part in content
+                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+            )
         else:
             continue
-        if not text:
+        if not isinstance(text, str) or not text:
             continue
         encoded = text.encode()
         if len(encoded) > MAX_MESSAGE_BYTES:

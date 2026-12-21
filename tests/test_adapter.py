@@ -9,10 +9,27 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 from rooms.errors import RoomsError
-from rooms.opencode import OpenCode
+from rooms.opencode import OpenCode, conversation
 
 
 class AdapterTests(unittest.TestCase):
+    def test_history_keeps_valid_text_around_malformed_blocks(self):
+        messages: list[dict] = [
+            {"id": "m1", "type": "user", "text": "Question"},
+            {"type": "user", "text": {"internal": "metadata"}},
+            {"type": "assistant", "content": None},
+            {"type": "assistant", "content": "not a list"},
+            {"id": "m2", "type": "assistant", "content": [
+                {"type": "text", "text": "First"}, None, {"type": "text"},
+                {"type": "text", "text": 42}, {"type": "tool", "text": "private"},
+                {"type": "text", "text": "Last"},
+            ]},
+        ]
+        self.assertEqual(conversation(messages), [
+            {"id": "m1", "role": "user", "text": "Question"},
+            {"id": "m2", "role": "assistant", "text": "First\nLast"},
+        ])
+
     def test_empty_password_is_rejected(self):
         for password in ("", "  \n"):
             with self.subTest(password=password), self.assertRaises(ValueError):
