@@ -25,7 +25,8 @@ cooperative reservations and version checks. External editors and agent writes d
 ## Releases
 
 Download the three files from the same [GitHub release](https://github.com/samuelvi/openchamber-rooms/releases).
-The web extension is `rooms-web.zip`. The server and `roomsctl` are in `rooms-server.tar.gz`.
+The web extension is `rooms-web.zip`. The server archive `rooms-server.tar.gz` includes `roomsctl` and
+[OpenRC and systemd service files](docs/administration.md#checking-and-starting).
 Verify both archives in the download directory before installing them.
 
 ```bash
@@ -81,7 +82,8 @@ names; `room1` is not a room ID.
 
 1. Configure the server using [`docs/administration.md`](docs/administration.md).
 
-2. Run as the configured owner (for example, `room1`):
+2. Start the server with OpenRC or systemd as described in the guide. For a foreground run, use the configured
+   owner and socket access group.
 
    ```bash
    ./roomsctl check --config /etc/openchamber-rooms/rooms.json

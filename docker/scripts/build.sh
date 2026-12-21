@@ -39,6 +39,8 @@ with zipfile.ZipFile("rooms-web.zip") as archive:
     assert manifest["openchamber"]["contributes"]["actions"][0]["label"] == "Share in Rooms"
 with tarfile.open("rooms-server.tar.gz") as archive:
     assert "docs/administration.md" in archive.getnames()
+    assert archive.getmember("deploy/openchamber-rooms.service").isfile()
+    assert archive.getmember("deploy/openchamber-rooms.initd").mode & 0o111
     config = json.load(archive.extractfile("config.example.json"))
     assert config["owner"] == "room1"
     assert config["members"] == ["user1", "user2"]

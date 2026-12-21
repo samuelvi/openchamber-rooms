@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+
+description="OpenChamber Rooms collaboration server"
+command="/opt/openchamber-rooms/roomsctl"
+config="/etc/openchamber-rooms/rooms.json"
+command_args="serve --config ${config}"
+command_user="${command_user:-room1:room-members}"
+supervisor=supervise-daemon
+respawn_delay=3
+respawn_max=5
+respawn_period=60
+no_new_privs=yes
+umask=0077
+
+depend() {
+	need localmount
+	after net
+}
+
+start_pre() {
+	if [ ! -r "${config}" ]; then
+		eerror "Cannot read ${config}"
+		return 1
+	fi
+	checkpath -d -o "${command_user}" -m 0750 /run/openchamber-rooms || return 1
+	checkpath -d -o "${command_user}" -m 0700 /var/lib/openchamber-rooms
+}

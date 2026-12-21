@@ -22,6 +22,7 @@ lint-code:
 	extension/node_modules/.bin/tsc --project extension/tsconfig.json
 	extension/node_modules/.bin/biome lint --error-on-warnings extension tests contracts config.example.json
 	shellcheck docker/scripts/*.sh
+	sh -n deploy/openchamber-rooms.initd
 	yamllint --strict docker .github/workflows
 
 lint-docs:

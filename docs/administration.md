@@ -12,10 +12,18 @@ Names are deployment choices, not application requirements. This guide and the e
 - `room-members`: the dedicated Linux group allowed to access the Rooms socket.
 
 Replace these examples with your own existing accounts and chosen group. Keep `owner`, `members`, and project paths in
-`config.example.json` consistent with your deployment. Set `User=` and `Group=` in `deploy/openchamber-rooms.service` to
-the chosen owner and socket access group. The group is an operating-system setting, not a JSON configuration field.
+`config.example.json` consistent with your deployment. Configure the socket access group in the service manager.
 
 ## Preparation
+
+The service files expect Python 3.12+ and the server in `/opt/openchamber-rooms`.
+For a fresh installation, extract the verified archive and run the remaining commands from that directory.
+
+```bash
+sudo install -d -m 0755 /opt/openchamber-rooms
+sudo tar --no-same-owner -xzf rooms-server.tar.gz -C /opt/openchamber-rooms
+cd /opt/openchamber-rooms || exit 1
+```
 
 On Linux, create a dedicated group and grant socket access only to participating accounts. The following example assumes
 the three user accounts already exist:
@@ -55,20 +63,47 @@ those OS settings require concrete paths.
 
 ## Checking and starting
 
-Run as the configured owner (for example, `room1`), with the chosen socket access group as the process's effective
-group:
+Check the configuration with the same owner and effective group that the service will use.
 
 ```bash
-./roomsctl check --config /etc/openchamber-rooms/rooms.json
-./roomsctl serve --config /etc/openchamber-rooms/rooms.json
+sudo -u room1 -g room-members ./roomsctl check --config /etc/openchamber-rooms/rooms.json
 ```
 
-The systemd example sets this group through `Group=`. For a manual start, arrange the same effective group before
-running these commands.
+Choose one service manager below. Both create the runtime and database directories on startup. If you change
+their locations, update the service file as well. For a foreground run, replace `check` with `serve` in the last
+command and keep the same owner and group.
 
-The service recreates its runtime directory on startup. Replace its example spec directory in `ReadWritePaths=` with
-every configured spec root; `ProtectSystem=strict` otherwise prevents saves. Ensure those directories already exist and
-the owner can write them.
+### OpenRC
+
+Install the [OpenRC script](../deploy/openchamber-rooms.initd) on a system with `supervise-daemon`.
+To change the default account and group, set `command_user="room1:room-members"` with your own names
+in `/etc/conf.d/openchamber-rooms` before starting.
+
+```bash
+sudo install -m 0755 deploy/openchamber-rooms.initd /etc/init.d/openchamber-rooms
+sudo rc-service openchamber-rooms start
+sudo rc-service openchamber-rooms status
+sudo rc-update add openchamber-rooms default
+```
+
+Use `sudo rc-service openchamber-rooms stop` to stop the server.
+
+### systemd
+
+Set `User=` and `Group=` in the [systemd unit](../deploy/openchamber-rooms.service) to the owner and socket
+access group. Replace the example spec directory in `ReadWritePaths=` with every configured spec root.
+With `ProtectSystem=strict`, saves require these paths to exist and be writable by the owner.
+
+```bash
+sudo install -m 0644 deploy/openchamber-rooms.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now openchamber-rooms.service
+sudo systemctl status openchamber-rooms.service
+```
+
+Use `sudo systemctl stop openchamber-rooms.service` to stop the server.
+
+## Room lifecycle
 
 Closing a room preserves its session and history. Reopening retains the owner but removes collaborator access; invite
 collaborators again explicitly.
