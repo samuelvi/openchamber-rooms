@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import fcntl
 import sqlite3
 import threading
@@ -317,8 +315,7 @@ class Store:
     def renew_lease(self, project_id, path, room_id, actor, token, ttl=LEASE_TTL_SECONDS):
         with self.lock, self.db:
             lease = self.get_lease(project_id, path, room_id, actor, token)
-            renewed = self._extend_lease(lease, time.time() + ttl)
-            return {**renewed, "previousGeneration": lease["generation"]}
+            return self._extend_lease(lease, time.time() + ttl)
 
     @locked
     def get_lease(self, project_id, path, room_id, actor, token):

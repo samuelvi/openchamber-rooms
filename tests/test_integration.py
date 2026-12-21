@@ -30,13 +30,14 @@ class ConsistencyTests(RoomsTestCase):
         args = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
         with patch("rooms.storage.time.time", return_value=1000) as clock:
             first = self.call("room1", "specs.acquire", **args)
+            self.assertEqual(first.keys(), {"token", "generation", "expiresAt"})
             self.assertEqual(first["expiresAt"], 1090)
             clock.return_value = 1010
             again = self.call("room1", "specs.acquire", **args)
             self.assertEqual(again, {**first, "expiresAt": 1100})
             clock.return_value = 1095
             renewed = self.call("room1", "specs.renew", **args, token=first["token"])
-            self.assertEqual(renewed, {**first, "previousGeneration": first["generation"], "expiresAt": 1185})
+            self.assertEqual(renewed, {**first, "expiresAt": 1185})
             clock.return_value = renewed["expiresAt"]
             next_lease = self.call("user1", "specs.acquire", **args)
             self.assertEqual(next_lease["generation"], first["generation"] + 1)
@@ -160,6 +161,8 @@ class ConsistencyTests(RoomsTestCase):
         room = self.share_room()
         self.server.opencode.messages = lambda session: [
             {"type": "synthetic", "text": "internal"},
+            {"role": "user", "text": "untyped message"},
+            {"role": "assistant", "content": [{"type": "text", "text": "untyped reply"}]},
             {"type": "user", "text": "Hello", "files": ["private"]},
             {"type": "assistant", "content": [
                 {"type": "reasoning", "text": "internal"}, {"type": "tool", "state": "internal"},
@@ -169,7 +172,8 @@ class ConsistencyTests(RoomsTestCase):
         for i in range(30):
             self.call("room1", "chat.send", roomId=room["id"], nonce=str(i), text="hello")
         history = self.call("room1", "chat.history", roomId=room["id"])
-        self.assertEqual([msg["text"] for msg in history["messages"]], ["Hello", "Hi\nthere"])
+        self.assertEqual([(msg["role"], msg["text"]) for msg in history["messages"]],
+                         [("user", "Hello"), ("assistant", "Hi\nthere")])
         self.assertNotIn("internal", json.dumps(history))
         self.assertNotIn("private", json.dumps(history))
         self.assertEqual(len(history["submissions"]), 25)
@@ -184,12 +188,16 @@ class ConsistencyTests(RoomsTestCase):
         args = {"roomId": room["id"], "projectId": "main"}
         specs = self.call("room1", "specs.list", **args)
         self.assertEqual([spec["name"] for spec in specs], ["one.md"])
+        self.assertEqual(specs[0].keys(), {"name", "size", "version"})
+        self.assertEqual(self.call("room1", "specs.read", path="one.md", **args),
+                         {**specs[0], "text": "# One\n"})
         for path in ["link.md", str(root / "one.md"), "other/../one.md"]:
             with self.assertRaises(RoomsError):
                 self.call("room1", "specs.read", path=path, **args)
         lease = self.call("room1", "specs.acquire", path="one.md", **args)
-        self.call("room1", "specs.save", path="one.md", **args, **lease,
-                  text="updated", baseVersion=specs[0]["version"])
+        saved = self.call("room1", "specs.save", path="one.md", **args, **lease,
+                          text="updated", baseVersion=specs[0]["version"])
+        self.assertEqual(saved, self.call("room1", "specs.read", path="one.md", **args))
         self.assertEqual((root / "one.md").stat().st_mode & 0o777, 0o640)
 
     def test_invalid_inputs_never_reach_opencode(self):
@@ -323,7 +331,7 @@ class ConsistencyTests(RoomsTestCase):
                 with error.exception as response:
                     self.assertEqual(response.code, status)
                     self.assertEqual(json.load(response)["error"]["code"], "INVALID")
-            # The old EOF-based bridge fails this timeout despite receiving a frame.
+            # The bridge must return the first complete frame while the socket stays open.
             with post(payload.ljust(MAX_FRAME - 1)) as response:
                 body = json.load(response)
             self.assertTrue(body["ok"])

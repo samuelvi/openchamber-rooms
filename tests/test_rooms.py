@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import sys
 import tempfile
 import unittest
@@ -24,7 +22,7 @@ class FakeOpenCode:
 
     def messages(self, session_id):
         self.session(session_id)
-        return [{"role": "user", "text": "synthetic"}]
+        return [{"type": "user", "text": "synthetic"}]
 
     def prompt(self, session_id, message_id, text):
         self.session(session_id)
@@ -40,7 +38,7 @@ class RoomsTestCase(unittest.TestCase):
             socket_path=root / "rooms.sock",
             database_path=root / "rooms.sqlite3",
             opencode_url="http://127.0.0.1:4096",
-            opencode_password_file=None,
+            opencode_password_file=root / "opencode.password",
             owner="room1",
             members=("user1", "user2"),
             projects={"main": root},

@@ -52,7 +52,7 @@ def handle_connection(connection: socket.socket, dispatch) -> None:
                     stream.flush()
                     if len(line) > MAX_FRAME:
                         break
-        except (socket.timeout, ConnectionError):
+        except (TimeoutError, ConnectionError):
             return
         except KeyError:
             connection.sendall(encode(error_payload(RoomsError("FORBIDDEN", "unknown peer"))))

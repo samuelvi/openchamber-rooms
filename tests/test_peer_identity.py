@@ -24,7 +24,7 @@ class PeerIdentityTests(unittest.TestCase):
             root = Path(folder)
             root.chmod(0o711)
             path = root / "rooms.sock"
-            config = Config(path, root / "rooms.db", "http://localhost", None, "root",
+            config = Config(path, root / "rooms.db", "http://localhost", root / "opencode.password", "root",
                             ("daemon", "nobody"), {"main": root})
             upstream = FakeOpenCode()
             upstream.sessions["ses_a"]["location"] = {"directory": folder}

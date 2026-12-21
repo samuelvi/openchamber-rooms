@@ -12,12 +12,10 @@ package-dir = {"" = "server"}
 packages = ["rooms"]
 
 [tool.ruff]
-# The local test suite also runs the server on Python 3.9.
-target-version = "py39"
 src = [".", "server"]
 
 [tool.ruff.lint]
-extend-select = ["B", "I"]
+extend-select = ["B", "I", "UP"]
 
 [tool.mypy]
 python_version = "3.12"

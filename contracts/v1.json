@@ -20,10 +20,10 @@
     "requests.reply": "reply once or reject a session permission request",
     "forms.list": "list pending session forms",
     "forms.reply": "submit an answer object to a session form",
-    "specs.list": "list direct UTF-8 Markdown files in the configured root",
+    "specs.list": "list name, size and version for direct UTF-8 Markdown files in the configured root",
     "specs.read": "read an authorized Markdown file",
     "specs.acquire": "cooperative exclusive lease",
-    "specs.renew": "renew a lease",
+    "specs.renew": "extend expiresAt while keeping the lease token and generation",
     "specs.save": "compare-and-swap atomic save",
     "specs.release": "release a lease"
   },

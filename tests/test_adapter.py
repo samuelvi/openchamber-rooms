@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 import threading
@@ -12,8 +13,13 @@ from rooms.opencode import OpenCode
 
 
 class AdapterTests(unittest.TestCase):
+    def test_empty_password_is_rejected(self):
+        for password in ("", "  \n"):
+            with self.subTest(password=password), self.assertRaises(ValueError):
+                OpenCode("http://localhost", password=password)
+
     def test_acknowledgement_and_reconciliation_match_exact_message_id(self):
-        adapter = OpenCode("http://localhost")
+        adapter = OpenCode("http://localhost", password="test-only")
         payloads: list[object] = [None, {"data": []}, {"data": {"id": "msg_other"}}]
         for payload in payloads:
             with patch.object(adapter, "request", return_value=payload), self.assertRaises(RoomsError):
@@ -27,12 +33,14 @@ class AdapterTests(unittest.TestCase):
 
     def test_v264_response_envelopes_and_prompt(self):
         requests = []
+        authorizations = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
             def do_GET(self):
+                authorizations.append(self.headers.get("Authorization"))
                 requests.append(self.path)
                 data = [{"id": "new"}, {"id": "old"}] if "/message?" in self.path else []
                 body = json.dumps({"data": data, "cursor": {}}).encode()
@@ -41,6 +49,7 @@ class AdapterTests(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_POST(self):
+                authorizations.append(self.headers.get("Authorization"))
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append(body)
                 self.send_response(200)
@@ -51,7 +60,7 @@ class AdapterTests(unittest.TestCase):
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
-            adapter = OpenCode(f"http://127.0.0.1:{server.server_port}")
+            adapter = OpenCode(f"http://127.0.0.1:{server.server_port}", password="test-only\n")
             self.assertEqual(adapter.messages("ses_test"), [{"id": "old"}, {"id": "new"}])
             self.assertEqual(adapter.permissions("ses_test"), [])
             self.assertEqual(adapter.forms("ses_test"), [])
@@ -62,6 +71,8 @@ class AdapterTests(unittest.TestCase):
             ])
             adapter.prompt("ses_test", "msg_test", "hello")
             self.assertEqual(requests[-1], {"id": "msg_test", "text": "hello"})
+            token = base64.b64encode(b"opencode:test-only").decode()
+            self.assertEqual(authorizations, [f"Basic {token}"] * len(requests))
         finally:
             server.shutdown()
             worker.join()

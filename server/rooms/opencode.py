@@ -1,12 +1,9 @@
-from __future__ import annotations
-
 import base64
 import http.client
 import json
 import re
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
 
 from .errors import RoomsError
 
@@ -22,7 +19,7 @@ def conversation(messages: list[dict]) -> list[dict]:
     result = []
     remaining = MAX_CHAT_BYTES
     for message in reversed(messages):
-        role = message.get("type") or message.get("role")
+        role = message.get("type")
         if role == "user":
             text = message.get("text", "")
         elif role == "assistant":
@@ -43,11 +40,15 @@ def conversation(messages: list[dict]) -> list[dict]:
     return list(reversed(result))
 
 
-@dataclass
 class OpenCode:
-    base_url: str
-    password: str | None = field(default=None, repr=False)
-    timeout: float = 10
+    def __init__(self, base_url: str, password: str, timeout: float = 10):
+        password = password.strip()
+        if not password:
+            raise ValueError("OpenCode password is required")
+        self.base_url = base_url
+        self.timeout = timeout
+        token = base64.b64encode(f"opencode:{password}".encode()).decode()
+        self._authorization = f"Basic {token}"
 
     @staticmethod
     def identifier(value):
@@ -71,9 +72,7 @@ class OpenCode:
             self.base_url + path, data=data, method=method,
             headers={"Accept": "application/json", "Content-Type": "application/json"},
         )
-        if self.password:
-            token = base64.b64encode(f"opencode:{self.password}".encode()).decode()
-            request.add_unredirected_header("Authorization", f"Basic {token}")
+        request.add_unredirected_header("Authorization", self._authorization)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 payload = response.read(MAX_UPSTREAM_BYTES + 1)

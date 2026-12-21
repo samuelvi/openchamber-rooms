@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pathlib import Path
 
 from . import transport
@@ -31,8 +29,8 @@ class RoomsServer:
     def __init__(self, config: Config, adapter=None):
         self.config = config
         if adapter is None:
-            password = config.opencode_password_file
-            adapter = OpenCode(config.opencode_url, password.read_text().strip() if password else None)
+            password = config.opencode_password_file.read_text(encoding="utf-8")
+            adapter = OpenCode(config.opencode_url, password)
         self.opencode = adapter
         self.store = Store(config.database_path)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)

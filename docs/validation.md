@@ -11,8 +11,8 @@ The adapter targets OpenCode **2.6.4**, not an unversioned development API. Sour
   envelopes, asynchronous prompt admission, idempotent message IDs, inbox lookup, and forms.
 - [Message routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/message.ts): paginated
   `{data, cursor}` history.
-- [Session messages](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/session-message.ts): user
-  text and assistant text blocks.
+- [Session messages](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/session-message.ts)
+  use `type` to identify user text and assistant text blocks. Rooms returns the sender as `role` in `chat.history`.
 - [Permission routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/permission.ts):
   session-scoped listing and decisions.
 - [Form schema](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/form.ts): field and answer shapes.
@@ -31,6 +31,9 @@ Uncertain submissions are not resent automatically. â€œCheck uncertain deliveryâ
 IDs. If neither confirms acceptance, the submission remains uncertain. A process restart marks in-flight submissions
 uncertain. Cancellation applies only before dispatch. The panel can recover uncertain sends from the current user's 25
 most recent submissions in the room. OpenCode acceptance means the message was queued, not that the agent finished.
+
+Spec responses identify files by `name`. Both `specs.acquire` and `specs.renew` return `token`, `generation` and
+`expiresAt`. Renewing an active reservation changes only its expiry time.
 
 Spec reservations protect cooperating clients within one Rooms server process. External filesystem writers do not
 participate. A process lock enforces one server per database; use a distinct socket for each database.

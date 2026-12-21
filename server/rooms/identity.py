@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import pwd
 import socket
 import struct

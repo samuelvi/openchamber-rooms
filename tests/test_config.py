@@ -9,6 +9,15 @@ from rooms.config import load_config
 
 
 class ConfigTests(unittest.TestCase):
+    def test_password_file_is_required(self):
+        raw = json.loads((Path(__file__).parents[1] / "config.example.json").read_text())
+        del raw["opencode_password_file"]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rooms.json"
+            path.write_text(json.dumps(raw))
+            with self.assertRaisesRegex(KeyError, "opencode_password_file"):
+                load_config(path)
+
     def test_move_configuration_between_user_roots(self):
         with TemporaryDirectory() as folder:
             for home in ("Users/user1", "home/user2"):

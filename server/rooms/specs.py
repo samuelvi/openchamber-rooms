@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import hashlib
 import os
 import stat
@@ -61,7 +59,7 @@ class Specs:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
             raise RoomsError("INVALID", "spec is not UTF-8") from None
-        return {"id": path.name, "name": path.name, "text": text,
+        return {"name": path.name, "text": text,
                 "version": hashlib.sha256(content).hexdigest(), "size": len(content)}
 
     def list(self, project: str) -> list[dict]:

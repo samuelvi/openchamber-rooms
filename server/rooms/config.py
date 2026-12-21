@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 import os
 import platform
@@ -14,7 +12,7 @@ class Config:
     socket_path: Path
     database_path: Path
     opencode_url: str
-    opencode_password_file: Path | None
+    opencode_password_file: Path
     owner: str
     members: tuple[str, ...]
     projects: dict[str, Path]
@@ -38,12 +36,11 @@ def load_config(path: Path) -> Config:
     members = raw.get("members", [])
     if not isinstance(members, list) or not all(isinstance(item, str) for item in members):
         raise ValueError("members must be a list of usernames")
-    password = raw.get("opencode_password_file")
     return Config(
         socket_path=local(raw["socket_path"]),
         database_path=local(raw["database_path"]),
         opencode_url=str(raw["opencode_url"]).rstrip("/"),
-        opencode_password_file=local(password) if password else None,
+        opencode_password_file=local(raw["opencode_password_file"]),
         owner=str(raw["owner"]),
         members=tuple(members),
         projects={key: local(value).resolve() for key, value in raw.get("projects", {}).items()},
@@ -76,15 +73,13 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
     for project, root in config.projects.items():
         if not root.is_dir():
             problems.append(f"project root does not exist: {project}")
-    if not config.opencode_password_file:
-        problems.append("OpenCode password file is required")
-    else:
-        if not config.opencode_password_file.is_file():
-            problems.append("OpenCode password file does not exist")
-        elif config.opencode_password_file.stat().st_mode & 0o077:
-            problems.append("OpenCode password file must not be group/world readable")
-        elif not config.opencode_password_file.read_text(encoding="utf-8").strip():
-            problems.append("OpenCode password file is empty")
+    password = config.opencode_password_file
+    if not password.is_file():
+        problems.append("OpenCode password file does not exist")
+    elif password.stat().st_mode & 0o077:
+        problems.append("OpenCode password file must not be group/world readable")
+    elif not password.read_text(encoding="utf-8").strip():
+        problems.append("OpenCode password file is empty")
     if for_serve:
         try:
             owner_uid = pwd.getpwnam(config.owner).pw_uid

@@ -26,8 +26,8 @@ cooperative reservations and version checks. External editors and agent writes d
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
 tests. See [Docker build and test environment](docs/docker-build.md).
 
-Local tests require Python 3.9+. The bridge test uses Node, and the panel test uses Chrome or Chromium and a built
-bundle. Local packaging requires Bun and the locked dependencies in `extension/`. Production requires Python 3.12,
+The server and local tests require Python 3.12+. The bridge test uses Node, and the panel test uses Chrome or Chromium
+and a built bundle. Local packaging requires Bun and the locked dependencies in `extension/`. Production requires
 separate Linux accounts, OpenChamber Web 2.11.0 or later with extensions enabled, and a compatible OpenCode server.
 
 ```bash
