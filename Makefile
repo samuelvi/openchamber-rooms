@@ -1,6 +1,9 @@
-.PHONY: docker-build docker-test docker-lint lint lint-code lint-docs
+.PHONY: docker-build docker-test docker-lint lint lint-code lint-docs test-web-up test-web test-web-down test-web-access
 
-PYTHON_SOURCES := server scripts tests roomsctl
+PYTHON_SOURCES := server scripts tests roomsctl docker/test/web/start.py
+
+test-web-up test-web test-web-down test-web-access:
+	bash docker/scripts/web.sh $@
 
 docker-build:
 	ENV_NAME=dev bash docker/scripts/compose.sh run --build --rm builder
@@ -20,7 +23,7 @@ lint-code:
 	ruff check $(PYTHON_SOURCES)
 	mypy $(PYTHON_SOURCES)
 	extension/node_modules/.bin/tsc --project extension/tsconfig.json
-	extension/node_modules/.bin/biome lint --error-on-warnings extension tests contracts config.example.json
+	extension/node_modules/.bin/biome lint --error-on-warnings extension tests contracts config.example.json docker/test/web/suite.mjs
 	shellcheck docker/scripts/*.sh
 	sh -n deploy/openchamber-rooms.initd
 	yamllint --strict docker .github/workflows

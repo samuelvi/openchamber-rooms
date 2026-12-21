@@ -16,6 +16,11 @@
 !docker/dev/docker-compose.yml
 !docker/test/
 !docker/test/docker-compose.yml
+!docker/test/web/
+!docker/test/web/Dockerfile
+!docker/test/web/compose.yml
+!docker/test/web/start.py
+!docker/test/web/suite.mjs
 !docker/scripts/
 !docker/scripts/*.sh
 !extension/package.json
@@ -36,6 +41,7 @@
 !deploy/**
 !docs/
 !docs/*.md
+docs/wip/
 !config.example.json
 !roomsctl
 **/__pycache__

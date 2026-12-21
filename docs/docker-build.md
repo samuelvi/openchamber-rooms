@@ -53,6 +53,25 @@ These are one-shot build and test jobs, so they need no published ports, fixed c
 port slots. Containers are removed after execution. Images remain available for reuse. The build context excludes
 backups, credentials, previous archives, and unrelated files through an allowlist in `.dockerignore`.
 
-This environment validates packaging and simulated backend behavior. It does not start OpenChamber or OpenCode, or
-complete real multi-user validation. Run the [browser fixture](validation.md#local-checks) separately on the host after
-building.
+## Web tests
+
+`make test-web` builds the separate [web fixture](../docker/test/web/Dockerfile), starts it in a unique Compose
+project, runs the browser suite and removes that project's container and network on exit. Screenshots go to the
+temporary directory printed by the command. Image creation needs network access and enough space for Chromium,
+Node 24, Python 3.12 and both applications. The web fixture has its own network and no host project mounts.
+
+For manual testing:
+
+1. Run `make test-web-up`. The two Web addresses bind to random loopback ports. Starting a new build can replace
+   the disposable container and its contents.
+2. Run `make test-web-access` in a private terminal to display the generated Web passwords. Never paste the output
+   into tickets or logs. Open the two URLs in separate browser profiles so the sign-in cookies stay separate.
+3. Use **Rooms → + Create room** on the first instance (`room1`). Choose project **A**, session **Review A**.
+   The test chat contains **Native marker** and an assistant reply. Invite `user1` from **Members**.
+4. Open Rooms on the second instance (`user1`), select the room and send a message. The deterministic provider
+   replies **Rooms test reply**. Check **Specs → note.md** in both windows.
+5. Run `make test-web-down` to stop the manual environment and discard its data. Use synthetic data only.
+
+Both Web processes run with distinct Linux UIDs and private home directories in one test container. Each connects
+to its own authenticated OpenCode server. Rooms connects directly to the owner's server and authenticates clients
+over the shared Unix socket. The ZIP is built from this checkout, uploaded and approved in both test instances.

@@ -1,0 +1,16 @@
+---
+services:
+  web:
+    build:
+      context: ../../..
+      dockerfile: docker/test/web/Dockerfile
+    init: true
+    shm_size: 1gb
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/web-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+    ports:
+      - "127.0.0.1::3101"
+      - "127.0.0.1::3102"

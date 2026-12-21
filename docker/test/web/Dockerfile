@@ -1,0 +1,20 @@
+FROM oven/bun:1.3.14 AS bun
+FROM node:24-bookworm AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends chromium \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=python:3.12-slim-bookworm /usr/local /usr/local
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx && ldconfig \
+    && groupadd room-members \
+    && useradd -m -g room-members room1 && useradd -m -g room-members user1 \
+    && chmod 700 /home/room1 /home/user1 \
+    && install -d -o room1 -g room-members -m 750 /run/openchamber-rooms
+WORKDIR /opt/rooms
+RUN npm install -g @opencode/cli@2.6.4 @openchamber/web@2.11.0
+RUN npm install --no-save playwright-core@1.66.1
+COPY extension/package*.json extension/
+RUN npm ci --prefix extension --ignore-scripts
+FROM runtime AS web
+COPY . .
+RUN ROOMS_OUTPUT_DIR=/opt/packages python3 scripts/build.py
+CMD ["python3", "-u", "docker/test/web/start.py"]

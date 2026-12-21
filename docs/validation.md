@@ -40,6 +40,8 @@ participate. A process lock enforces one server per database; use a distinct soc
 
 ## Local checks
 
+- `make test-web` runs the [two-user Web fixture](docker-build.md#web-tests). It builds the extension, signs in to
+  both Web instances, grants the service permission and drives the installed extension in Chromium.
 - `make lint` and `make docker-lint` run static analysis on the source code, configuration and Markdown guides.
 - `make docker-test` includes isolated root-only tests for peer identity and a room shared by an owner and two distinct
   collaborator UIDs. They cover invitations, author attribution and revocation without changing host accounts. OpenCode
@@ -52,6 +54,14 @@ participate. A process lock enforces one server per database; use a distinct soc
 
 ## Live integration checks
 
+The local Docker suite exercised OpenChamber Web 2.11.0, OpenCode 2.6.4 and extension SDK 2.11.1 on Linux.
+The owner created a room from the sidebar, reused it from **Export → Share in Rooms**, renamed it and verified
+the result after restarting Rooms. A second Linux user joined by invitation, sent a message to the selected chat
+and edited a Markdown file. The owner saw the message once in the native conversation and read the updated file.
+The suite checked another chat and project, closing and reopening, deleting and creating a fresh room, and a
+stale delete confirmation. Only the model was simulated in this suite; it returns fixed text without invoking tools.
+These results apply to the direct connection with synthetic data.
+
 On OpenChamber Web 2.11.1 the uploaded extension connected to the Rooms socket through the host service.
 Browser checks confirmed that the owner could select projects and that two distinct member accounts had no owner
 controls. With a temporary Rooms database, the owner could resolve existing sessions and read history, permission
@@ -60,7 +70,7 @@ other accounts to existing sessions.
 
 ## Required before real-data use
 
-- Verify prompt delivery, permission decisions and form replies against the target OpenCode version.
+- Verify prompt delivery through the managed proxy, permission decisions and form replies on the target installation.
 - Exercise a shared conversation with the owner and two distinct Linux collaborators through actual web instances.
 - Test membership revocation, room closure, concurrent submissions and saves, disconnects, and restart recovery.
 - Verify systemd startup after reboot and write access to configured spec roots.

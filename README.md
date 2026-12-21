@@ -40,6 +40,9 @@ GitHub Actions tests the tagged code, builds the packages and publishes them wit
 
 ## Local development
 
+Run `make test-web` for a disposable two-user browser test. For a manual session, use `make test-web-up` and
+`make test-web-access` in a private terminal. See [Web tests](docs/docker-build.md#web-tests).
+
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
 tests. See [Docker build and test environment](docs/docker-build.md).
 
@@ -103,5 +106,5 @@ cooperating Rooms API clients, not external editors or agent writes.
 
 - Configure either a direct OpenCode connection or the owner's protected local OpenChamber proxy on the server.
   The panel never receives OpenCode credentials.
-- Tests use an injected adapter, local HTTP fixtures and a simulated browser host. There is no fallback mode for
-  deployment.
+- The browser suite uses real OpenChamber and OpenCode servers with a deterministic local model provider.
+  Fast tests use an injected adapter and simulated host. There is no fallback mode for deployment.

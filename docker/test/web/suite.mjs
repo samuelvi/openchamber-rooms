@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, renameSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+const evidence = "/tmp/evidence";
+mkdirSync(evidence, { recursive: true });
+const read = path => readFileSync(path, "utf8");
+const [session, other, unrelated] = JSON.parse(read("/home/room1/sessions.json"));
+const browser = await chromium.launch({ executablePath: "/usr/bin/chromium" });
+
+async function eventually(condition, label) {
+  const end = Date.now() + 20000;
+  while (Date.now() < end) {
+    if (await condition()) return;
+    await delay(200);
+  }
+  throw new Error(`Timed out: ${label}`);
+}
+
+async function login(port) {
+  const context = await browser.newContext({ baseURL: `http://127.0.0.1:${port}`, locale: "en-US" });
+  context.setDefaultTimeout(12000);
+  const response = await context.request.post("/auth/session", { data: { password: read(`/run/web-${port}`) } });
+  assert.equal(response.status(), 200);
+  return context;
+}
+
+async function openRooms(page, username) {
+  await page.goto("/");
+  await page.getByText("Rooms", { exact: true }).first().click();
+  const panel = page.getByRole("main").frameLocator("iframe[title=Rooms]").frameLocator("iframe");
+  await panel.locator("#identity").filter({ hasText: username }).waitFor();
+  return panel;
+}
+
+async function restart() {
+  const pid = read("/run/rooms.pid");
+  process.kill(Number(pid), "SIGTERM");
+  await eventually(() => read("/run/rooms.pid") !== pid, "Rooms restart");
+}
+
+async function run() {
+  const owner = await login(3101);
+  const member = await login(3102);
+  const page = await owner.newPage();
+  const guestPage = await member.newPage();
+  // Keep the native chat's dock preferences independent of the full-page view.
+  const chat = await (await login(3101)).newPage();
+  await chat.goto(`/?session=${session}`);
+  await chat.getByText("Native marker", { exact: true }).first().waitFor();
+  const panel = await openRooms(page, "room1");
+  const guest = await openRooms(guestPage, "user1");
+  const click = id => panel.locator(`#${id}`).click();
+  const shot = name => page.screenshot({ path: `${evidence}/${name}.png` });
+  const room = panel.locator("#rooms button");
+  const menu = async id => {
+    await panel.locator("#manage summary").click();
+    await click(id);
+  };
+  const create = async () => {
+    await click("create");
+    await panel.locator("#project").selectOption("A");
+    await panel.locator("#session").selectOption(session);
+    assert.equal(await panel.locator(`#session option[value="${unrelated}"]`).count(), 0);
+    await panel.locator("#room-name").fill("Delivery");
+    await shot("01-create");
+    await click("share");
+    await panel.locator("#room-dialog").waitFor({ state: "hidden" });
+    await panel.locator("#target").filter({ hasText: "A · Review A" }).waitFor();
+    assert.equal(await panel.locator("#target").getAttribute("title"), session);
+    assert.equal(await room.count(), 1);
+  };
+  await panel.locator("#list-empty").waitFor();
+  await create();
+  const id = await room.getAttribute("data-id");
+  assert.ok(id);
+  await click("members-tab");
+  assert.equal(await panel.locator("#members").innerText(), "room1 · Owner");
+  assert.equal(await panel.locator("#members button").count(), 0);
+  console.log("01: owner creates a room from the sidebar");
+  await chat.getByRole("button", { name: "Open session actions" }).click();
+  await chat.getByRole("menuitem", { name: "Export" }).hover();
+  await chat.getByText("Share in Rooms", { exact: true }).click();
+  const shortcut = chat.frameLocator("iframe[title=Rooms]").frameLocator("iframe");
+  await shortcut.locator("#room-dialog").waitFor();
+  assert.equal(await shortcut.locator("#session").inputValue(), session);
+  await shortcut.locator("#project").selectOption("B");
+  await shortcut.locator("#share").click();
+  await shortcut.locator("#form-error").filter({ hasText: "in this project" }).waitFor();
+  await shortcut.locator("#project").selectOption("A");
+  await shortcut.locator("#share").click();
+  await shortcut.locator("#room-dialog").waitFor({ state: "hidden" });
+  assert.equal(await shortcut.locator("#rooms button").getAttribute("data-id"), id);
+  await chat.getByRole("button", { name: "Rooms", exact: true }).last().click();
+  await chat.goto(`/?session=${session}`);
+  console.log("02: Share in Rooms selects the original room");
+  await menu("edit");
+  await panel.locator("#room-name").fill("  ");
+  assert.ok(await panel.locator("#share").isDisabled());
+  await click("cancel");
+  assert.equal(await panel.locator("#room-title").innerText(), "Delivery");
+  await menu("edit");
+  await panel.locator("#room-name").fill("Reviewed");
+  await shot("03-edit");
+  await click("share");
+  await panel.getByRole("heading", { name: "Reviewed" }).waitFor();
+  await restart();
+  await openRooms(page, "room1");
+  await panel.getByRole("heading", { name: "Reviewed" }).waitFor();
+  assert.equal(await room.getAttribute("data-id"), id);
+  console.log("03: edit survives a server restart and reload");
+  await guest.locator("#list-empty").waitFor();
+  const invite = async () => {
+    await click("members-tab");
+    await panel.locator("#member").fill("user1");
+    await click("invite");
+    await panel.locator("#members").filter({ hasText: "user1" }).waitFor();
+    await guest.locator("#refresh").click();
+    await guest.locator("#rooms button").click();
+    await guest.locator("#members-tab").click();
+    await guest.locator("#members").filter({ hasText: "room1" }).waitFor();
+    assert.ok(await guest.locator("#manage").isHidden());
+    assert.ok(await guest.locator("#create").isHidden());
+    assert.equal(await guest.locator("#members .row, #members .toolbar").count(), 2);
+  };
+  await invite();
+  await shot("04-members");
+  console.log("04: separate member sees the shared room and cannot administer it");
+  await guest.locator("#chat-tab").click();
+  await guest.locator("#messages").filter({ hasText: "Native marker" }).waitFor();
+  const text = `Shared ${Date.now()}`;
+  await guest.locator("#prompt").fill(text);
+  await guest.locator("#send").click();
+  await chat.getByText(`[user1] ${text}`, { exact: true }).first().waitFor();
+  await chat.getByText("Rooms test reply", { exact: true }).nth(1).waitFor();
+  await click("chat-tab");
+  for (const view of [panel, guest]) {
+    await view.locator("#messages").filter({ hasText: text }).waitFor();
+    await view.locator('#messages [data-role="assistant"]').nth(1).waitFor();
+  }
+  const composer = chat.locator(".cm-content[contenteditable=true]").first();
+  await composer.click();
+  await chat.keyboard.insertText("Native follow-up");
+  await chat.keyboard.press("Enter");
+  await guest.locator("#messages").filter({ hasText: "Native follow-up" }).waitFor();
+  const history = async target => {
+    const response = await owner.request.get(`/api/session/${target}/message`);
+    assert.ok(response.ok());
+    return (await response.json()).data;
+  };
+  for (const target of [session, other, unrelated]) {
+    const messages = await history(target);
+    assert.equal(messages.filter(m => m.text === `[user1] ${text}`).length, target === session ? 1 : 0);
+  }
+  await shot("05-chat");
+  console.log("05: bidirectional chat, agent response and session isolation");
+  await guest.locator("#specs-tab").click();
+  await guest.getByText("note.md", { exact: true }).click();
+  await guest.locator("#spec-text").fill("Changed by user1");
+  await guest.locator("#save-spec").click();
+  await guest.locator("#spec-status").filter({ hasText: "Saved." }).waitFor();
+  await guest.locator("#release-spec").click();
+  assert.equal(read("/home/room1/A/specs/note.md"), "Changed by user1");
+  assert.equal(read("/home/room1/B/specs/note.md"), "Project B\n");
+  await click("specs-tab");
+  await panel.getByText("note.md", { exact: true }).click();
+  await panel.locator("#spec-text").waitFor();
+  assert.equal(await panel.locator("#spec-text").inputValue(), "Changed by user1");
+  await click("release-spec");
+  console.log("06: editing affects only project A");
+  await menu("close-room");
+  await panel.locator("#closed").waitFor();
+  await guest.locator("#closed").waitFor();
+  await menu("reopen-room");
+  await guest.locator("#list-empty").waitFor();
+  await invite();
+  console.log("07: reopen requires a new invitation");
+  await menu("delete");
+  await click("cancel");
+  assert.equal(await room.count(), 1);
+  await menu("delete");
+  await shot("08-delete");
+  await click("share");
+  await panel.locator("#list-empty").waitFor();
+  await guest.locator("#list-empty").waitFor();
+  await restart();
+  await openRooms(page, "room1");
+  await panel.locator("#list-empty").waitFor();
+  assert.ok((await history(session)).some(m => m.text === `[user1] ${text}`));
+  assert.equal(read("/home/room1/A/specs/note.md"), "Changed by user1");
+  await create();
+  assert.notEqual(await room.getAttribute("data-id"), id);
+  assert.equal(await panel.locator("#members-tab").innerText(), "Members (1)");
+  console.log("08: deletion persists, retains upstream data and permits a fresh room");
+  const second = await owner.newPage();
+  const another = await openRooms(second, "room1");
+  await another.locator("#manage summary").click();
+  await another.locator("#delete").click();
+  await menu("edit");
+  await panel.locator("#room-name").fill("New revision");
+  await click("share");
+  await panel.getByRole("heading", { name: "New revision" }).waitFor();
+  await another.locator("#share").click();
+  await another.locator("#form-error").filter({ hasText: "Room changed" }).waitFor();
+  assert.equal(await room.count(), 1);
+  const socket = "/run/openchamber-rooms/rooms.sock";
+  renameSync(socket, `${socket}.offline`);
+  try {
+    await click("refresh");
+    await panel.locator("#error").waitFor();
+  } finally {
+    renameSync(`${socket}.offline`, socket);
+  }
+  await click("refresh");
+  await panel.locator("#error").waitFor({ state: "hidden" });
+  assert.equal(await panel.locator("#room-title").innerText(), "New revision");
+  console.log("09: stale confirmation rejected and socket access restored");
+}
+
+try {
+  await run();
+} catch (error) {
+  for (const [i, context] of browser.contexts().entries()) {
+    for (const [j, page] of context.pages().entries()) {
+      await page.screenshot({ path: `${evidence}/failure-${i}-${j}.png` }).catch(() => {});
+    }
+  }
+  console.error(error.message.replace(/\/guest-files\/[^/]+/g, "/guest-files/[redacted]"));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
