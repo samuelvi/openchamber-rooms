@@ -41,8 +41,8 @@
 !deploy/
 !deploy/**
 !docs/
+docs/**
 !docs/*.md
-docs/wip/
 !config.example.json
 !roomsctl
 **/__pycache__

@@ -33,5 +33,5 @@ lint-code:
 
 lint-docs:
 	rumdl check --no-cache --deny-config-warnings *.md docs
-	codespell --skip=docs/wip/backups *.md docs
+	codespell *.md docs
 	python3 -m unittest tests.test_config.ExampleConfigTests
