@@ -136,22 +136,25 @@ function renderForm(roomId: string, item: Form) {
   return form;
 }
 
-export function renderRequests(container: HTMLElement, roomId: string, permissions: Permission[], forms: Form[]) {
+export function renderRequests(container: HTMLElement, roomId: string, permissions?: Permission[], forms?: Form[]) {
   // Keep the controls, focus and in-flight replies of unchanged requests.
-  const previous = new Map(Array.from(container.children, node => [node.getAttribute("data-signature"), node]));
-  function reuse(signature: string, create: () => HTMLElement) {
-    const node = previous.get(signature) ?? create();
-    previous.delete(signature);
-    node.setAttribute("data-signature", signature);
-    return node;
+  function update<T>(tag: "section" | "form", items: T[], render: (room: string, item: T) => HTMLElement) {
+    const children = container.querySelectorAll<HTMLElement>(`:scope > ${tag}`);
+    const previous = new Map(Array.from(children, node => [node.dataset.signature, node]));
+    const nodes = items.map(item => {
+      const signature = JSON.stringify([roomId, item]);
+      const node = previous.get(signature) ?? render(roomId, item);
+      previous.delete(signature);
+      node.dataset.signature = signature;
+      return node;
+    });
+    for (const node of previous.values()) node.remove();
+    const offset = tag === "form" ? container.querySelectorAll(":scope > section").length : 0;
+    nodes.forEach((node, index) => {
+      const current = container.children.item(offset + index);
+      if (current !== node) container.insertBefore(node, current);
+    });
   }
-  const nodes = [
-    ...permissions.map(item => reuse(JSON.stringify([roomId, "permission", item]), () => renderPermission(roomId, item))),
-    ...forms.map(item => reuse(JSON.stringify([roomId, "form", item]), () => renderForm(roomId, item))),
-  ];
-  for (const node of previous.values()) node.remove();
-  nodes.forEach((node, index) => {
-    const current = container.children.item(index);
-    if (current !== node) container.insertBefore(node, current);
-  });
+  if (permissions) update("section", permissions, renderPermission);
+  if (forms) update("form", forms, renderForm);
 }

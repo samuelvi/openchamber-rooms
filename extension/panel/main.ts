@@ -126,20 +126,23 @@ async function refresh(preferred = rooms.value) {
       return;
     }
     const input = { roomId: room.id };
-    const [history, requests, specs] = await Promise.allSettled([
+    const [history, permissions, forms, specs] = await Promise.allSettled([
       call("chat.history", input),
-      Promise.all([call("requests.list", input), call("forms.list", input)]),
+      call("requests.list", input),
+      call("forms.list", input),
       call("specs.list", { ...input, projectId: room.projectId }),
     ]);
     if (id !== refreshId) return;
     element("error").textContent = "";
-    for (const result of [history, requests, specs]) {
+    for (const result of [history, permissions, forms, specs]) {
       if (result.status !== "rejected") continue;
       if (hasErrorCode(result.reason, "FORBIDDEN")) throw result.reason;
       showError(result.reason);
     }
     if (history.status === "fulfilled") renderHistory(history.value);
-    if (requests.status === "fulfilled") renderRequests(requestPanel, room.id, ...requests.value);
+    renderRequests(requestPanel, room.id,
+      permissions.status === "fulfilled" ? permissions.value : undefined,
+      forms.status === "fulfilled" ? forms.value : undefined);
     if (specs.status !== "fulfilled") return;
     specList.replaceChildren(...specs.value.map(spec => {
       const button = document.createElement("button");

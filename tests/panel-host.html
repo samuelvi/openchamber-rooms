@@ -19,6 +19,7 @@ let submissions = [];
 let replyForm;
 let permissionReply;
 let offline = false;
+let unavailable = "forms.list";
 function assert(ok, message) {
   if (!ok) throw new Error(message);
 }
@@ -73,8 +74,9 @@ window.onmessage = ({data, source}) => {
   if (data.type !== "service-request") return;
   const {body, bytes} = data.payload;
   const request = JSON.parse(body ?? new TextDecoder().decode(bytes));
-  const result = offline ? {ok: false, error: {code: "OFFLINE", message: "offline"}}
-                         : {ok: true, data: service(request)};
+  const result = offline || request.op === unavailable
+    ? {ok: false, error: {code: "OFFLINE", message: "offline"}}
+    : {ok: true, data: service(request)};
   const reply = () => post({type: "result", id: data.id, ok: true, payload: {status: 200, body: JSON.stringify(result)}});
   if (delayed === true && request.op === "chat.history") delayed = reply;
   else reply();
@@ -83,6 +85,11 @@ async function run() {
   await waitFor(() => !el("share").disabled, "initial share");
   el("share").click();
   await waitFor(() => el("messages").textContent.includes("ses_a"), "first room");
+  assert(el("requests").querySelector("section"), "missing permission while forms unavailable");
+  unavailable = "requests.list";
+  el("refresh").click();
+  await waitFor(() => el("requests").querySelector("form"), "load form while permissions unavailable");
+  unavailable = "";
   const [allow, reject] = el("requests").querySelectorAll("section button");
   offline = true;
   allow.click();
