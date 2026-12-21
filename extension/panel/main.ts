@@ -62,7 +62,6 @@ function selectRoom(room?: Room) {
     messageList.replaceChildren();
     lastHistory = "";
     requestPanel.replaceChildren();
-    delete requestPanel.dataset.signature;
     specList.replaceChildren();
     sendStatus.textContent = "";
     prompt.value = room ? pending.get(room.id)?.text ?? "" : "";

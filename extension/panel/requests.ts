@@ -68,21 +68,20 @@ function collectAnswers(controls: FormControl[]) {
   return answer;
 }
 
-async function reply(container: HTMLElement, section: HTMLElement, op: "requests.reply" | "forms.reply",
+async function reply(section: HTMLElement, op: "requests.reply" | "forms.reply",
                      input: Record<string, unknown>) {
   const buttons = section.querySelectorAll("button");
   for (const button of buttons) button.disabled = true;
   try {
     await call(op, input);
     section.remove();
-    delete container.dataset.signature;
   } catch (error) {
     for (const button of buttons) button.disabled = false;
     showError(error);
   }
 }
 
-function renderPermission(container: HTMLElement, roomId: string, permission: Permission) {
+function renderPermission(roomId: string, permission: Permission) {
   const section = document.createElement("section");
   const text = document.createElement("p");
   text.textContent = `${permission.action}: ${(permission.resources || []).join(", ")}`;
@@ -90,15 +89,15 @@ function renderPermission(container: HTMLElement, roomId: string, permission: Pe
   for (const [decision, label] of Object.entries(DECISIONS)) {
     const button = document.createElement("button");
     button.textContent = label;
-    button.onclick = () => void reply(container, section, "requests.reply", {
+    button.onclick = () => void reply(section, "requests.reply", {
       roomId, requestId: permission.id, decision,
     });
     section.append(button);
   }
-  container.append(section);
+  return section;
 }
 
-function renderForm(container: HTMLElement, roomId: string, item: Form) {
+function renderForm(roomId: string, item: Form) {
   const form = document.createElement("form");
   const title = document.createElement("h3");
   title.textContent = item.title;
@@ -132,16 +131,27 @@ function renderForm(container: HTMLElement, roomId: string, item: Form) {
     event.preventDefault();
     if (unsupported) return;
     const answer = collectAnswers(controls);
-    if (form.reportValidity()) void reply(container, form, "forms.reply", { roomId, formId: item.id, answer });
+    if (form.reportValidity()) void reply(form, "forms.reply", { roomId, formId: item.id, answer });
   };
-  container.append(form);
+  return form;
 }
 
 export function renderRequests(container: HTMLElement, roomId: string, permissions: Permission[], forms: Form[]) {
-  const signature = JSON.stringify([roomId, permissions, forms]);
-  if (container.dataset.signature === signature) return;
-  container.dataset.signature = signature;
-  container.replaceChildren();
-  for (const permission of permissions) renderPermission(container, roomId, permission);
-  for (const form of forms) renderForm(container, roomId, form);
+  // Keep the controls, focus and in-flight replies of unchanged requests.
+  const previous = new Map(Array.from(container.children, node => [node.getAttribute("data-signature"), node]));
+  function reuse(signature: string, create: () => HTMLElement) {
+    const node = previous.get(signature) ?? create();
+    previous.delete(signature);
+    node.setAttribute("data-signature", signature);
+    return node;
+  }
+  const nodes = [
+    ...permissions.map(item => reuse(JSON.stringify([roomId, "permission", item]), () => renderPermission(roomId, item))),
+    ...forms.map(item => reuse(JSON.stringify([roomId, "form", item]), () => renderForm(roomId, item))),
+  ];
+  for (const node of previous.values()) node.remove();
+  nodes.forEach((node, index) => {
+    const current = container.children.item(index);
+    if (current !== node) container.insertBefore(node, current);
+  });
 }
