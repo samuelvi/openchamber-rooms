@@ -4,6 +4,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import urlencode
 
 from .config import is_loopback_proxy
 from .errors import RoomsError
@@ -116,6 +117,18 @@ class OpenCode:
         if session.get("id") != session_id:
             raise RoomsError("OFFLINE", "unexpected OpenCode session")
         return session
+
+    def sessions(self, directory: str):
+        query = urlencode({"directory": directory, "archived": "false", "parentID": "null",
+                           "order": "desc", "limit": 50})
+        # A cursor carries the original filters; never accept one from the browser.
+        for _ in range(5):
+            page = self.request("GET", f"/api/session?{query}")
+            yield from self.data(page)
+            cursor = (page.get("cursor") or {}).get("next")
+            if not cursor:
+                break
+            query = urlencode({"cursor": cursor})
 
     def messages(self, session_id):
         # Show a bounded recent window, oldest first within that window.

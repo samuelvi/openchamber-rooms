@@ -2,7 +2,7 @@ import json
 import os
 import platform
 import pwd
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -27,13 +27,14 @@ class Config:
     members: tuple[str, ...]
     projects: dict[str, Path]
     specs_suffix: str = DEFAULT_SPEC_SUFFIX
+    session_directories: dict[str, Path] = field(default_factory=dict)
 
 
 def load_config(path: Path) -> Config:
     path = path.resolve()
     raw = json.loads(path.read_text(encoding="utf-8"))
 
-    def local(value: str) -> Path:
+    def local(value: object) -> Path:
         if not isinstance(value, str) or not value.strip() or "\0" in value:
             raise ValueError("configuration paths must be non-empty strings")
         # Keep the last component intact: a socket symlink is not its target.
@@ -57,6 +58,16 @@ def load_config(path: Path) -> Config:
     else:
         url = str(raw["opencode_url"]).rstrip("/")
         password_file = local(raw["opencode_password_file"])
+    roots = {}
+    directories = {}
+    for key, entry in projects.items():
+        if isinstance(entry, dict):
+            directories[key] = local(entry.get("directory")).resolve()
+            roots[key] = local(entry.get("specs")).resolve()
+        else:
+            roots[key] = local(entry).resolve()
+            if roots[key].name == "specs" and roots[key].parent != Path("/"):
+                directories[key] = roots[key].parent
     return Config(
         socket_path=local(raw["socket_path"]),
         database_path=local(raw["database_path"]),
@@ -64,7 +75,8 @@ def load_config(path: Path) -> Config:
         opencode_password_file=password_file,
         owner=str(raw["owner"]),
         members=tuple(members),
-        projects={key: local(value).resolve() for key, value in projects.items()},
+        projects=roots,
+        session_directories=directories,
         specs_suffix=str(raw.get("specs_suffix", DEFAULT_SPEC_SUFFIX)),
     )
 
@@ -102,6 +114,9 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
     if len(set(config.projects.values())) != len(config.projects):
         problems.append("project roots must be distinct for exclusive spec reservations")
     for project, root in config.projects.items():
+        directory = config.session_directories.get(project)
+        if directory and (not directory.is_dir() or not root.is_relative_to(directory)):
+            problems.append(f"specs must be inside the session directory: {project}")
         if not root.is_dir():
             problems.append(f"project root does not exist: {project}")
     password = config.opencode_password_file

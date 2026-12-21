@@ -14,6 +14,7 @@ from rooms.config import Config, check_config, load_config
 
 class ConfigCheckTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("rooms.config.platform.system", return_value="Linux"))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -22,6 +23,10 @@ class ConfigCheckTests(unittest.TestCase):
         password.chmod(0o600)
         owner = pwd.getpwuid(os.geteuid()).pw_name
         self.config = Config(root / "socket", root / "db", "http://localhost", password, owner, (), {"main": root})
+
+    def test_linux_is_required_for_peer_credentials(self):
+        with patch("rooms.config.platform.system", return_value="Darwin"):
+            self.assertIn("SO_PEERCRED", check_config(self.config)[0])
 
     def test_only_the_owner_can_serve(self):
         self.assertEqual(check_config(self.config, for_serve=True), [])
@@ -42,6 +47,20 @@ class ConfigCheckTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_explicit_and_legacy_directories(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            path = root / "rooms.json"
+            path.write_text(json.dumps({
+                "owner": "owner", "openchamber_port": 3000, "socket_path": "sock", "database_path": "db",
+                "projects": {"a": {"directory": "A", "specs": "A/docs/specs"}, "b": "B/specs", "c": "C/docs"},
+            }))
+            config = load_config(path)
+            self.assertEqual(config.session_directories, {"a": root / "A", "b": root / "B"})
+            self.assertEqual(config.projects["a"], root / "A/docs/specs")
+            config.session_directories["a"] = root / "B"
+            self.assertIn("specs must be inside the session directory: a", check_config(config))
+
     def test_managed_opencode_uses_only_the_local_web_port(self):
         raw = {"socket_path": "sock", "database_path": "db", "owner": "owner", "openchamber_port": 3000}
         with TemporaryDirectory() as folder:

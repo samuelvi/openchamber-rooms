@@ -61,6 +61,13 @@ an existing spec directory inside the session directory. For a relocatable check
 the configuration directory. Keep the host socket mapping and systemd write paths aligned with the resolved locations;
 those OS settings require concrete paths.
 
+Each project in the example defines `directory` (the chat's exact working directory) and `specs` (a directory
+inside it). Both paths are relative to the configuration file unless absolute. The owner can select up to 250 recent
+top-level, unarchived sessions in that directory. The server checks the destination again when sharing.
+For older string entries ending in `/specs`, the parent is used as the chat directory for both selection and sharing.
+If the chat runs in a different ancestor, set `directory` explicitly before upgrading. Other string entries keep
+the **Share in Rooms** shortcut; set both fields to enable the selector.
+
 ## Checking and starting
 
 Check the configuration with the same owner and effective group that the service will use.
@@ -105,14 +112,25 @@ Use `sudo systemctl stop openchamber-rooms.service` to stop the server.
 
 ## Room lifecycle
 
+The owner opens **Rooms → + Create room**. If no sessions appear, first start a chat in the configured project,
+then select **Refresh sessions**. The owner is the first member and cannot be removed. Sharing an active session
+again selects its existing room. Editing the room name leaves the chat title and target unchanged.
+
 Closing a room preserves its session and history. Reopening retains the owner but removes collaborator access; invite
 collaborators again explicitly.
+
+**Delete room** permanently removes the room, memberships, local submissions and editing reservations.
+It preserves audit entries, the original OpenCode chat and project files. Previously submitted actions may finish.
+Wait for an in-flight dispatch to finish before retrying. Sharing the same session later creates a fresh room
+without previous invitations. If another window changed the room, cancel, refresh and check the new details.
 
 The server requires Linux, configured users, existing project roots and a protected upstream. It uses `SO_PEERCRED`;
 it does not trust a username sent by the browser.
 
 ## Upgrade and rollback
 
-Close the rooms, stop Rooms, preserve `rooms.sqlite3`, replace the package, and run `check` again. To roll back, restore
-the previous package and verify that the OpenChamber session remains available. Do not automatically delete sessions,
-specs, or credentials.
+Stop Rooms and back up the database, including any SQLite WAL files, before replacing the server and extension.
+Run `check` and start the server. First startup migrates existing rooms to schema version 1, adding a name, session
+title snapshot and revision. Old rooms receive a name derived from their project and session ID. To roll back,
+stop the server and restore the matching database backup, configuration, server and extension together.
+Verify that the original sessions and files are still available.

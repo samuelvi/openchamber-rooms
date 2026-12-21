@@ -24,7 +24,8 @@ SUBMISSION_TRANSITIONS = {
 }
 
 VISIBLE_ROOMS = """
-SELECT r.id, r.project_id, r.session_id, r.state, viewer.role AS viewer_role, m.username, m.role
+SELECT r.id, r.project_id, r.session_id, r.state, r.name, r.revision, r.session_title,
+       viewer.role AS viewer_role, m.username, m.role
 FROM rooms r
 JOIN members viewer ON viewer.room_id=r.id AND viewer.username=? AND viewer.active=1
 JOIN members m ON m.room_id=r.id AND m.active=1
@@ -84,6 +85,19 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version > 1:
+            raise RoomsError("INVALID", "database requires a newer Rooms server")
+        if version == 0:
+            self.db.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE rooms ADD COLUMN name TEXT NOT NULL DEFAULT '';
+                ALTER TABLE rooms ADD COLUMN session_title TEXT NOT NULL DEFAULT '';
+                ALTER TABLE rooms ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+                UPDATE rooms SET name=project_id || ' · ' || session_id, session_title=session_id;
+                PRAGMA user_version=1;
+                COMMIT;
+            """)
         # A previous process may have stopped after upstream acceptance.
         self.db.execute("UPDATE submissions SET state=? WHERE state=?", (UNCERTAIN, DISPATCHING))
         self.db.commit()
@@ -94,7 +108,7 @@ class Store:
             (actor, action, target, result, time.time()),
         )
 
-    def create_room(self, project_id: str, session_id: str, owner: str) -> dict:
+    def create_room(self, project_id: str, session_id: str, owner: str, name: str, title: str) -> dict:
         room_id = "room_" + uuid.uuid4().hex
         with self.lock, self.db:
             existing = self.db.execute(
@@ -107,8 +121,9 @@ class Store:
                     raise RoomsError("INVALID", "room is closed; reopen it explicitly")
                 return self.room(existing["id"], owner)
             self.db.execute(
-                "INSERT INTO rooms VALUES(?,?,?,?,?,?)",
-                (room_id, project_id, session_id, owner, "active", time.time()),
+                "INSERT INTO rooms(id,project_id,session_id,owner,state,created_at,name,session_title) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (room_id, project_id, session_id, owner, "active", time.time(), name, title),
             )
             self.db.execute(
                 "INSERT INTO members VALUES(?,?,?,?,?)",
@@ -125,6 +140,7 @@ class Store:
             if room_id not in rooms:
                 rooms[room_id] = {
                     "id": room_id, "projectId": row["project_id"],
+                    "name": row["name"], "revision": row["revision"], "sessionTitle": row["session_title"],
                     "sessionId": row["session_id"], "state": row["state"],
                     "role": row["viewer_role"], "members": [],
                 }
@@ -158,8 +174,35 @@ class Store:
             raise RoomsError("INVALID", "room is closed")
         return room
 
+    def _check_revision(self, room_id: str, actor: str, revision: int):
+        room = self.require_owner(room_id, actor)
+        if type(revision) is not int or room["revision"] != revision:
+            raise RoomsError("STALE_VERSION", "Room changed. Refresh and try again.")
+
+    def rename_room(self, room_id: str, actor: str, revision: int, name: str) -> dict:
+        with self.lock, self.db:
+            self._check_revision(room_id, actor, revision)
+            self.db.execute("UPDATE rooms SET name=?, revision=revision+1 WHERE id=?", (name, room_id))
+            self._audit(actor, "room.update", room_id)
+            return self.room(room_id, actor)
+
+    def delete_room(self, room_id: str, actor: str, revision: int) -> dict:
+        with self.lock, self.db:
+            self._check_revision(room_id, actor, revision)
+            if self.db.execute("SELECT 1 FROM submissions WHERE room_id=? AND state=?",
+                               (room_id, DISPATCHING)).fetchone():
+                raise RoomsError("BUSY", "A message is being sent. Try again shortly.")
+            self.db.execute("DELETE FROM leases WHERE room_id=?", (room_id,))
+            self.db.execute("DELETE FROM submissions WHERE room_id=?", (room_id,))
+            self.db.execute("DELETE FROM members WHERE room_id=?", (room_id,))
+            self.db.execute("DELETE FROM rooms WHERE id=?", (room_id,))
+            self._audit(actor, "room.delete", room_id)
+            return {"deleted": room_id}
+
     @locked
     def add_member(self, room_id: str, actor: str, username: str) -> dict:
+        if username == actor:
+            raise RoomsError("INVALID", "owner already belongs to this room")
         if self.require_owner(room_id, actor)["state"] != "active":
             raise RoomsError("INVALID", "room is closed")
         with self.db:
@@ -168,6 +211,7 @@ class Store:
                 "ON CONFLICT(room_id, username) DO UPDATE SET active=1",
                 (room_id, username, "member", 1, time.time()),
             )
+            self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
             self._audit(actor, "room.invite", f"{room_id}:{username}")
         return self.room(room_id, actor)
 
@@ -184,6 +228,7 @@ class Store:
             self.db.execute(
                 "DELETE FROM leases WHERE room_id=? AND username=?", (room_id, username)
             )
+            self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
             self._audit(actor, "room.revoke", f"{room_id}:{username}")
         return self.room(room_id, actor)
 
@@ -191,7 +236,7 @@ class Store:
     def close_room(self, room_id: str, actor: str) -> dict:
         self.require_owner(room_id, actor)
         with self.db:
-            self.db.execute("UPDATE rooms SET state='closed' WHERE id=?", (room_id,))
+            self.db.execute("UPDATE rooms SET state='closed', revision=revision+1 WHERE id=?", (room_id,))
             self.db.execute("DELETE FROM leases WHERE room_id=?", (room_id,))
             self._audit(actor, "room.close", room_id)
         return self.room(room_id, actor)
@@ -201,7 +246,7 @@ class Store:
             room = self.require_owner(room_id, actor)
             if room["state"] == "active":
                 return room
-            self.db.execute("UPDATE rooms SET state='active' WHERE id=?", (room_id,))
+            self.db.execute("UPDATE rooms SET state='active', revision=revision+1 WHERE id=?", (room_id,))
             # Reopening does not silently restore access for former collaborators.
             self.db.execute(
                 "UPDATE members SET active=0 WHERE room_id=? AND role!='owner'", (room_id,)

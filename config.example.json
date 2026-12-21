@@ -6,6 +6,9 @@
   "owner": "room1",
   "members": ["user1", "user2"],
   "projects": {
-    "main": "../../srv/openchamber-rooms/main/specs"
+    "main": {
+      "directory": "../../srv/openchamber-rooms/main",
+      "specs": "../../srv/openchamber-rooms/main/specs"
+    }
   }
 }

@@ -5,8 +5,12 @@
   "maxBytes": 2097152,
   "operations": {
     "me": "read identity derived from Unix peer credentials",
+    "projects.list": "owner only: configured project IDs",
+    "sessions.list": "owner only: eligible chat IDs and titles for projectId, up to 250 recent sessions",
     "rooms.list": "list rooms for authenticated peer",
-    "rooms.share": "the configured owner creates a room for an existing OpenCode session",
+    "rooms.share": "owner: projectId, sessionId and optional name; existing rooms retain their name",
+    "rooms.update": "owner: roomId, revision and name (1–100 printable characters); returns the updated room",
+    "rooms.delete": "owner: roomId and revision; deletes local room data, returning deleted: roomId",
     "rooms.get": "read one authorized room",
     "rooms.invite": "the owner adds a configured system user",
     "rooms.revoke": "the owner removes a member and invalidates leases",

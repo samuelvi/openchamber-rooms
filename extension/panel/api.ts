@@ -16,6 +16,9 @@ type Role = "owner" | "member";
 type Member = { username: string; role: Role };
 export type Room = {
   id: string;
+  name: string;
+  revision: number;
+  sessionTitle: string;
   projectId: string;
   sessionId: string;
   state: "active" | "closed";
@@ -60,13 +63,15 @@ export type Form = { id: string; title: string; fields: Field[] };
 type Results = {
   me: Member;
   "projects.list": { id: string }[];
+  "sessions.list": { id: string; title: string }[];
+  "rooms.delete": { deleted: string };
   "rooms.list": Room[];
   "chat.history": History;
   "requests.list": Permission[];
   "forms.list": Form[];
   "specs.list": Pick<Spec, "name" | "version">[];
   "specs.release": { released: boolean };
-} & Record<`rooms.${"share" | "invite" | "revoke" | "close" | "reopen"}`, Room>
+} & Record<`rooms.${"share" | "update" | "invite" | "revoke" | "close" | "reopen"}`, Room>
   & Record<`chat.${"send" | "confirm"}`, Submission>
   & Record<`specs.${"read" | "save"}`, Spec>
   & Record<`specs.${"acquire" | "renew"}`, Lease>

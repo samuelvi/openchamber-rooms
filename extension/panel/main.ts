@@ -1,36 +1,26 @@
+import { applyHostReady } from "@openchamber/sdk/ui";
 import { call, element, hasErrorCode, host, showError, utf8, type History, type Room, type Submission } from "./api";
 import { closeEditor, confirmDiscard, dirty, openSpec } from "./editor";
 import { renderRequests } from "./requests";
+import { bindRooms, localize, renderRooms, setIdentity, t } from "./rooms";
 
 const REFRESH_INTERVAL_MS = 5_000;
 const SCROLL_THRESHOLD_PX = 32;
 
-const rooms = element<HTMLSelectElement>("rooms");
-const projects = element<HTMLSelectElement>("project");
 const prompt = element<HTMLTextAreaElement>("prompt");
 // The textarea caps ASCII input. Multibyte text can reach the same byte budget sooner.
 const MAX_PROMPT_BYTES = prompt.maxLength;
 const send = element<HTMLButtonElement>("send");
 const check = element<HTMLButtonElement>("check-send");
-const share = element<HTMLButtonElement>("share");
-const status = element("status");
 const sendStatus = element("send-status");
-const shareTarget = element("share-target");
 const messageList = element("messages");
 const requestPanel = element("requests");
 const specList = element("specs");
-const actions = {
-  invite: "rooms.invite", revoke: "rooms.revoke",
-  "close-room": "rooms.close", "reopen-room": "rooms.reopen",
-} as const;
 let selected: Room | undefined;
-let sessionId: string | null = null;
 let username = "";
 let mounted = false;
 let refreshId = 0;
 let refreshing = false;
-let sharing = false;
-let managing = false;
 let lastHistory = "";
 
 type Pending = Pick<Submission, "nonce" | "text"> & { roomId: string };
@@ -49,11 +39,6 @@ function updateControls() {
   send.disabled = prompt.disabled || !!sending;
   check.hidden = !waiting || !active;
   check.disabled = !!sending;
-  share.disabled = sharing || !sessionId || !projects.value;
-  for (const id of Object.keys(actions)) {
-    const enabled = id === "reopen-room" ? selected?.state === "closed" : active;
-    element<HTMLButtonElement>(id).disabled = managing || !enabled;
-  }
 }
 
 function selectRoom(room?: Room) {
@@ -70,16 +55,14 @@ function selectRoom(room?: Room) {
   updateControls();
 }
 
-function renderRoomList(list: Room[], preferred: string) {
+function renderRoomList(list: Room[], preferred?: string) {
   const byId = new Map(list.map(room => [room.id, room]));
-  const room = byId.get(preferred) ?? list[0];
+  const room = preferred === undefined ? list[0] : byId.get(preferred);
   for (const id of pending.keys()) {
     if (byId.get(id)?.state !== "active") pending.delete(id);
   }
-  rooms.replaceChildren(...list.map(item =>
-    new Option(`${item.projectId} · ${item.sessionId} · ${item.state}`, item.id)));
-  if (room) rooms.value = room.id;
   selectRoom(room);
+  renderRooms(list, room);
   return room;
 }
 
@@ -98,7 +81,6 @@ function renderHistory({ room, messages, submissions }: History) {
     sendStatus.textContent = submission.state;
     updateControls();
   }
-  status.textContent = `${room.members.map(member => member.username).join(", ")} · ${messages.length} messages`;
   const signature = JSON.stringify(messages);
   if (signature === lastHistory) return;
   lastHistory = signature;
@@ -106,6 +88,7 @@ function renderHistory({ room, messages, submissions }: History) {
   messageList.replaceChildren(...messages.map(message => {
     const node = document.createElement("article");
     node.className = "message";
+    node.dataset.role = message.role;
     const role = document.createElement("strong");
     role.textContent = message.role;
     node.append(role, document.createTextNode(`\n${message.text}`));
@@ -114,17 +97,15 @@ function renderHistory({ room, messages, submissions }: History) {
   if (atBottom) messageList.scrollTop = messageList.scrollHeight;
 }
 
-async function refresh(preferred = rooms.value) {
+async function refresh(preferred: string | null = selected?.id ?? "") {
   const id = ++refreshId;
   refreshing = true;
   try {
     const list = await call("rooms.list");
     if (id !== refreshId) return;
-    const room = renderRoomList(list, preferred);
-    if (room?.state !== "active") {
-      status.textContent = room ? "Room closed. Reopening requires new invitations." : "No shared rooms.";
-      return;
-    }
+    element("error").textContent = "";
+    const room = renderRoomList(list, preferred ?? undefined);
+    if (room?.state !== "active") return;
     const input = { roomId: room.id };
     const [history, permissions, forms, specs] = await Promise.allSettled([
       call("chat.history", input),
@@ -136,7 +117,7 @@ async function refresh(preferred = rooms.value) {
     element("error").textContent = "";
     for (const result of [history, permissions, forms, specs]) {
       if (result.status !== "rejected") continue;
-      if (hasErrorCode(result.reason, "FORBIDDEN")) throw result.reason;
+      if (hasErrorCode(result.reason, "FORBIDDEN", "NOT_FOUND")) throw result.reason;
       showError(result.reason);
     }
     if (history.status === "fulfilled") renderHistory(history.value);
@@ -153,58 +134,26 @@ async function refresh(preferred = rooms.value) {
     if (!specs.value.length) specList.textContent = "No specs.";
   } catch (error) {
     if (id !== refreshId) return;
-    if (hasErrorCode(error, "FORBIDDEN")) selectRoom();
+    if (hasErrorCode(error, "FORBIDDEN", "NOT_FOUND")) renderRoomList([], "");
     showError(error);
   } finally {
     if (id === refreshId) refreshing = false;
   }
 }
 
-host.onItem(item => {
-  const target = item && "kind" in item && item.kind === "session" && item.action === "share-session"
-    ? item : null;
-  sessionId = target?.sessionId ?? null;
-  shareTarget.textContent = target
-    ? `Share: ${target.sessionTitle || target.sessionId}` : "Choose Share in Rooms on a session.";
-  updateControls();
-});
-
 async function canSwitch() {
   if (!dirty() && (!prompt.value || (selected && pending.has(selected.id)))) return true;
-  return confirmDiscard("Discard unsaved changes and leave this room?");
+  return confirmDiscard(t("Discard unsaved changes and leave this room?", "¿Descartar cambios y salir de esta sala?"));
 }
 
-share.onclick = async () => {
-  const target = sessionId;
-  if (!target || !await canSwitch() || sessionId !== target) return;
-  sharing = true;
-  updateControls();
-  try {
-    const room = await call("rooms.share", { projectId: projects.value, sessionId: target });
-    if (sessionId !== target) return;
-    sessionId = null;
-    shareTarget.textContent = `Shared ${target}`;
-    selectRoom(room);
-    await refresh(room.id);
-  } catch (error) { showError(error); }
-  finally { sharing = false; updateControls(); }
-};
-
-for (const [id, op] of Object.entries(actions)) {
-  element(id).onclick = async () => {
-    if (!selected) return;
-    const roomId = selected.id;
-    if (op === "rooms.close" && (!await canSwitch() || selected?.id !== roomId)) return;
-    managing = true;
-    updateControls();
-    try {
-      const member = element<HTMLInputElement>("member").value.trim();
-      await call(op, { roomId, username: member });
-      await refresh();
-    } catch (error) { showError(error); }
-    finally { managing = false; updateControls(); }
-  };
-}
+bindRooms(async (id, confirm = true) => {
+  if (confirm && selected?.id !== id && !await canSwitch()) return;
+  if (!id) {
+    selectRoom();
+    renderRooms([]);
+  }
+  await refresh(id);
+}, canSwitch);
 
 async function submit(op: "chat.send" | "chat.confirm") {
   if (selected?.state !== "active" || busy.has(selected.id)) return;
@@ -239,14 +188,6 @@ async function submit(op: "chat.send" | "chat.confirm") {
   }
 }
 
-rooms.onchange = async () => {
-  const target = rooms.value;
-  rooms.value = selected?.id ?? "";
-  if (!await canSwitch()) return;
-  selectRoom();
-  rooms.value = target;
-  void refresh(target);
-};
 element("refresh").onclick = () => void (username ? refresh() : initialize());
 send.onclick = () => void submit("chat.send");
 check.onclick = () => void submit("chat.confirm");
@@ -254,23 +195,25 @@ check.onclick = () => void submit("chat.confirm");
 async function initialize() {
   try {
     const identity = await call("me");
-    element("identity").textContent = identity.username;
-    if (identity.role === "owner") {
-      const list = await call("projects.list");
-      projects.replaceChildren(...list.map(project => new Option(project.id, project.id)));
-      element("owner-controls").classList.remove("hidden");
-    }
+    const owner = identity.role === "owner";
+    const projects = owner ? await call("projects.list") : [];
+    setIdentity(identity.username, owner, projects);
     username = identity.username;
-    await refresh();
-  } catch (error) { showError(error); }
+    await refresh(null);
+  } catch (error) {
+    element("identity").textContent = t("Unavailable · Retry with Refresh", "Sin conexión · Pulsa Actualizar");
+    showError(error);
+  }
 }
 
 host.onReady(context => {
+  applyHostReady(context, document.documentElement);
+  localize(context.locale);
   if (mounted || context.surface === "background") return;
   mounted = true;
   void initialize();
 });
 
 setInterval(() => {
-  if (username && !document.hidden && !refreshing && !element<HTMLDialogElement>("discard").open) void refresh();
+  if (username && !document.hidden && !refreshing && !document.querySelector("dialog[open]")) void refresh();
 }, REFRESH_INTERVAL_MS);

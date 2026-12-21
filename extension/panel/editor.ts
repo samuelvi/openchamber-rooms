@@ -1,4 +1,4 @@
-import { call, element, showError, type Lease, type Room } from "./api";
+import { call, element, hasErrorCode, showError, type Lease, type Room } from "./api";
 
 type Target = { roomId: string; projectId: string; path: string };
 type Editor = { target: Target; lease: Lease; baseVersion: string; original: string; lost: boolean };
@@ -19,6 +19,8 @@ export function confirmDiscard(message: string): Promise<boolean> {
   const dialog = element<HTMLDialogElement>("discard");
   element("discard-message").textContent = message;
   dialog.returnValue = "keep";
+  element("keep").onclick = () => dialog.close("keep");
+  element("discard-confirm").onclick = () => dialog.close("discard");
   dialog.showModal();
   return new Promise(resolve => {
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "discard"), { once: true });
@@ -29,7 +31,7 @@ async function release(target: Target, token: string) {
   try {
     await call("specs.release", { ...target, token });
   } catch (error) {
-    showError(error);
+    if (!hasErrorCode(error, "FORBIDDEN", "NOT_FOUND", "INVALID", "LOCKED")) showError(error);
   }
 }
 

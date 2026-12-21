@@ -1,0 +1,110 @@
+import sqlite3
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
+
+from rooms.errors import RoomsError
+from rooms.opencode import OpenCode
+from rooms.storage import SCHEMA, Store
+from tests.test_rooms import RoomsTestCase
+
+
+class ManagementTests(RoomsTestCase):
+    def test_existing_database_migrates_once_without_opencode(self):
+        path = self.server.config.database_path.with_name("old.db")
+        db = sqlite3.connect(path)
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO rooms VALUES ('r', 'main', 'ses_a', 'room1', 'closed', 1)")
+        db.execute("INSERT INTO members VALUES ('r', 'room1', 'owner', 1, 1)")
+        db.commit()
+        db.close()
+        for _ in range(2):
+            store = Store(path)
+            try:
+                room = store.room("r", "room1")
+                self.assertEqual(room["name"], "main · ses_a")
+                self.assertEqual(room["revision"], 1)
+                self.assertEqual(room["state"], "closed")
+                self.assertEqual(room["members"], [{"username": "room1", "role": "owner"}])
+            finally:
+                store.db.close()
+                store.process_lock.close()
+
+    def test_update_is_scoped_and_versioned(self):
+        room = self.share_room("user1")
+        args = {"roomId": room["id"], "revision": room["revision"]}
+        for op in ("rooms.update", "rooms.delete", "sessions.list", "rooms.revoke"):
+            with self.subTest(op=op), self.assertRaises(RoomsError) as error:
+                self.call("user1", op, **args, name="New", projectId="main")
+            self.assertEqual(error.exception.code, "FORBIDDEN")
+        for name in ("", "  ", "x" * 101, "line\nbreak", None):
+            with self.subTest(name=name), self.assertRaises(RoomsError):
+                self.call("room1", "rooms.update", **args, name=name)
+        changed = self.call("room1", "rooms.update", **args, name=" New ", projectId="other", sessionId="other")
+        self.assertEqual(changed, {**room, "name": "New", "revision": room["revision"] + 1})
+        for op in ("rooms.update", "rooms.delete"):
+            with self.assertRaises(RoomsError) as stale:
+                self.call("room1", op, **args, name="Old")
+            self.assertEqual(stale.exception.code, "STALE_VERSION")
+        self.assertEqual(self.share_room(), changed)
+        with self.assertRaises(RoomsError):
+            self.call("room1", "rooms.revoke", roomId=room["id"], username="room1")
+
+    def test_delete_waits_for_dispatch_and_removes_only_local_data(self):
+        room = self.share_room("user1")
+        store = self.server.store
+        args = {"roomId": room["id"], "revision": room["revision"]}
+        spec = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
+        lease = self.call("user1", "specs.acquire", **spec)
+        store.claim_submission(room["id"], "user1", "n", "test")
+        with self.assertRaises(RoomsError) as busy:
+            self.call("room1", "rooms.delete", **args)
+        self.assertEqual(busy.exception.code, "BUSY")
+        store.finish_dispatch(room["id"], "n", "accepted")
+        with patch.object(store, "_audit", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.call("room1", "rooms.delete", **args)
+        self.assertEqual(store.room(room["id"], "room1"), room)
+        self.assertEqual(store.submission_by_nonce(room["id"], "user1", "n")["text"], "test")
+        self.assertEqual(self.call("room1", "rooms.delete", **args), {"deleted": room["id"]})
+        for table in ["rooms", "members", "leases", "submissions"]:
+            self.assertEqual(store.db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+        self.assertTrue(store.db.execute("SELECT 1 FROM audit WHERE action='room.delete'").fetchone())
+        for op in ["rooms.get", "rooms.reopen", "chat.history", "chat.send", "specs.save", "specs.renew"]:
+            for actor in ["user1", "room1"]:
+                with self.subTest(op=op, actor=actor), self.assertRaises(RoomsError):
+                    self.call(actor, op, **spec, **lease)
+        new = self.share_room()
+        self.assertNotEqual(new["id"], room["id"])
+        self.assertEqual(new["members"], [{"username": "room1", "role": "owner"}])
+        self.assertEqual((self.server.config.projects["main"] / "one.md").read_text(), "# One\n")
+        closed = self.call("room1", "rooms.close", roomId=new["id"])
+        self.call("room1", "rooms.delete", roomId=new["id"], revision=closed["revision"])
+
+    def test_selector_uses_exact_directory_and_rechecks_at_share(self):
+        root = self.server.config.projects["main"].resolve()
+        self.server.config.session_directories["main"] = root
+        adapter = self.server.opencode
+        session = adapter.sessions["ses_a"]
+        invalid: list[dict] = [{"location": {"directory": str(root.parent)}}, {"time": {"archived": 1}},
+                   {"parentID": "ses_parent"}, {"location": {"directory": str(root), "workspaceID": "w"}}]
+        for extra in invalid:
+            candidate = {**session, **extra, "id": "ses_b"}
+            with patch.object(adapter, "sessions", return_value=[session, candidate]) as listing:
+                self.assertEqual(self.call("room1", "sessions.list", projectId="main", directory="/"),
+                                 [{"id": "ses_a", "title": "Synthetic"}])
+                listing.assert_called_once_with(str(root))
+            adapter.sessions["ses_b"] = candidate
+            with self.assertRaises(RoomsError):
+                self.call("room1", "rooms.share", sessionId="ses_b", projectId="main")
+
+    def test_adapter_follows_only_upstream_cursors(self):
+        adapter = OpenCode("http://localhost", "test")
+        pages = [{"data": [{"id": "one"}], "cursor": {"next": "a+b"}}, {"data": [{"id": "two"}]}]
+        with patch.object(adapter, "request", side_effect=pages) as request:
+            self.assertEqual(list(adapter.sessions("/test A")), [{"id": "one"}, {"id": "two"}])
+        query = parse_qs(urlsplit(request.call_args_list[0].args[1]).query)
+        self.assertEqual(query["directory"], ["/test A"])
+        self.assertEqual(request.call_args.args[1], "/api/session?cursor=a%2Bb")

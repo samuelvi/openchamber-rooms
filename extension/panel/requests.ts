@@ -121,14 +121,19 @@ function renderForm(roomId: string, item: Form) {
   const submit = document.createElement("button");
   submit.textContent = "Submit answers";
   submit.disabled = unsupported;
-  submit.type = "submit";
+  submit.type = "button";
   form.append(submit);
   if (!unsupported) {
     collectAnswers(controls);
     form.oninput = () => { collectAnswers(controls); };
   }
-  form.onsubmit = event => {
-    event.preventDefault();
+  form.onkeydown = event => {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement && !event.isComposing) {
+      event.preventDefault();
+      submit.click();
+    }
+  };
+  submit.onclick = () => {
     if (unsupported) return;
     const answer = collectAnswers(controls);
     if (form.reportValidity()) void reply(form, "forms.reply", { roomId, formId: item.id, answer });

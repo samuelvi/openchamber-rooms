@@ -49,7 +49,7 @@ with tarfile.open("rooms-server.tar.gz") as archive:
         subprocess.run(["./roomsctl", "--help"], cwd=install, stdout=subprocess.DEVNULL, check=True)
         assert not any(Path(path).is_absolute() for path in [
             config["socket_path"], config["database_path"], config["opencode_password_file"],
-            *config["projects"].values(),
+            *(path for entry in config["projects"].values() for path in entry.values()),
         ])
 assert sorted(Path("SHA256SUMS").read_text().splitlines()) == sorted(
     f"{hashlib.sha256(Path(name).read_bytes()).hexdigest()}  {name}"

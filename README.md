@@ -8,14 +8,16 @@ See [validation status](docs/validation.md) for the remaining multi-user checks.
 ## Sharing through rooms
 
 OpenChamber Rooms uses the familiar chat-room model: a room brings an owner and invited members together around one
-existing OpenCode session. **Share in Rooms** creates the room for that session; it does not copy the conversation. Each
+existing OpenCode session. Creating a room keeps the conversation in its original session. Each
 participant uses their own OpenChamber Web instance to access the same shared conversation.
 
 The owner controls membership. Members collaborate with the owner's agent and its permissions, so rooms are intended for
 trusted collaborators. A room is not a separate filesystem or an isolated agent environment.
 
-The owner chooses **Share in Rooms** on a session, checks the session title and project in the panel, then selects
-**Share selected session**. The resulting room is selected automatically. Invite a configured account by username.
+Open **Rooms → + Create room**, select the project and chat, check the suggested name and choose **Create room**.
+Alternatively, open a chat's **Export → Share in Rooms** action to preselect that chat.
+Use **Members** to invite or remove a configured account. The **•••** menu lets the owner edit the room name, close
+or reopen a room, or permanently delete it. Deletion leaves the original conversation and project files intact.
 Members open Rooms in their own instances to see the shared chat. The service uses the Linux account behind each
 connection; separate browser logins running under one Linux account do not count as separate identities.
 

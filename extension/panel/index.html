@@ -6,66 +6,150 @@
   <title>Rooms</title>
   <style>
     :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
-    body { margin: 0; padding: 16px; }
-    button, input, textarea { font: inherit; }
-    button { cursor: pointer; }
-    .muted { opacity: .7; }
-    .error { color: #b42318; }
-    .layout { display: grid; gap: 12px; }
-    .toolbar, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .panel { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 8px; padding: 10px; }
-    #messages { min-height: 260px; max-height: 55vh; overflow: auto; }
-    .message { white-space: pre-wrap; border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); padding: 8px 0; }
-    textarea { width: 100%; min-height: 72px; box-sizing: border-box; }
-    .hidden { display: none; }
-    #requests label:not([hidden]) { display: block; }
-    #requests:empty { display: none; }
-    #messages, #status, #share-target { overflow-wrap: anywhere; }
-    select, input { max-width: 100%; }
-    button:disabled { cursor: default; opacity: .6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--oc-foreground,CanvasText); background: var(--oc-background,Canvas); overflow-wrap: anywhere; }
+    h1,h2,p { margin: 0; }
+    h1,h2 { font-size: 1.12rem; font-weight: 600; }
+    button,input,select,textarea,summary {
+      font:inherit; border-radius: var(--oc-radius,7px); padding: 7px 10px; color: inherit;
+      background: transparent; border: 1px solid var(--oc-border,#8885); min-width: 0; max-width: 100%;
+    }
+    input,select,textarea { width:100%; }
+    button,summary { cursor:pointer; font-weight:500; }
+    summary { list-style:none; }
+    nav button,.menu button { border:0; text-align:start; }
+    button:disabled { opacity:.5; cursor:default; }
+    button:hover:enabled,summary:hover { background:var(--oc-hover,#8882); }
+    :focus-visible { outline:2px solid var(--oc-focus,Highlight); outline-offset:2px; }
+    .primary,.primary:hover:enabled { color:var(--oc-primary-foreground,HighlightText); background:var(--oc-primary,Highlight); }
+    .danger,.error { color:var(--oc-error-text,#df5146); }
+    .muted,small { color:var(--oc-muted,GrayText); font-size:.91rem; }
+    .toolbar,.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .grow { flex:1; min-width:0; }
+    .stack { display:grid; gap:14px; align-content:start; min-width:0; }
+    .shell { display:grid; grid-template-columns: minmax(190px,26%) minmax(0,1fr); min-height:100dvh; }
+    aside { border-right:1px solid var(--oc-border,#8884); padding:16px; }
+    main { padding:18px; min-width:0; }
+    #rooms { gap:4px; }
+    #rooms button { display:grid; gap:5px; text-align:start; border-color:transparent; }
+    button[aria-current=true],button[aria-pressed=true] { background:var(--oc-active,#8883); }
+    #room-title { margin-bottom:5px; }
+    #empty { padding:14vh 12px; text-align:center; }
+    #status { margin-top:8px; }
+    #back { display:none; }
+    details { position:relative; }
+    dialog,.menu,option { color:var(--oc-foreground,CanvasText); background:var(--oc-elevated,Canvas); }
+    dialog,.menu { border:1px solid var(--oc-border,#8885); border-radius:12px; box-shadow:0 12px 40px #0002; }
+    .menu { position:absolute; right:0; top:110%; width:max-content; max-width:80vw; padding:6px; gap:3px; z-index:1; }
+    nav { border-bottom:1px solid var(--oc-border,#8884); padding-bottom:8px; }
+    #messages { min-height:26vh; max-height:56vh; overflow:auto; }
+    .message { white-space:pre-wrap; padding:12px; line-height:1.55; }
+    .message strong { color:var(--oc-muted,GrayText); font-size:.86rem; }
+    .message[data-role=user] { background:var(--oc-muted-surface,#8881); border-radius:10px; }
+    textarea { min-height:80px; resize:vertical; }
+    #spec-text { min-height:42vh; font-family:var(--oc-mono,monospace); }
+    #requests input { width:auto; }
+    dialog { padding:20px; width:min(400px,92vw); }
+    dialog::backdrop { background:#0005; }
+    dialog label { display:grid; gap:6px; }
+    #requests label:not([hidden]) { display:block; }
+    dialog .toolbar { justify-content:flex-end; }
+    #error { padding:10px; border:1px solid currentColor; border-radius:8px; }
+    [hidden], .hidden, :empty:is(#requests,#error,#form-error,#send-status) { display:none; }
+    @media (max-width:620px) {
+      .shell { display:block; }
+      aside,main { padding:12px; border:0; }
+      .selected #rooms,.selected #list-heading,.selected #list-empty { display:none; }
+      #back { display:block; }
+      #empty { padding-top:5vh; }
+    }
   </style>
 </head>
 <body>
-  <main class="layout">
-    <header class="toolbar"><strong>Rooms</strong><span id="identity" class="muted">Connecting…</span></header>
-    <section class="panel">
-      <div class="toolbar"><label for="rooms">Room</label><select id="rooms"></select><button type="button" id="refresh">Refresh</button></div>
-      <div id="owner-controls" class="toolbar hidden">
-        <label for="project">Project</label><select id="project"></select>
-        <span id="share-target"></span>
-        <button type="button" id="share" disabled>Share selected session</button>
-        <input id="member" aria-label="Member username" placeholder="Username (e.g. user1)" maxlength="64">
-        <button type="button" id="invite">Invite</button>
-        <button type="button" id="revoke">Revoke member</button>
-        <button type="button" id="close-room">Close room</button>
-        <button type="button" id="reopen-room">Reopen room</button>
+  <div class="shell">
+    <aside class="stack">
+      <header class="toolbar"><h1 class="grow">Rooms</h1><button type="button" id="refresh" data-es="Actualizar">Refresh</button></header>
+      <span id="identity" class="muted" data-es="Conectando…">Connecting…</span>
+      <button type="button" id="create" class="primary" data-es="+ Crear sala" hidden>+ Create room</button>
+      <strong id="list-heading" data-es="Mis salas">My rooms</strong>
+      <div id="rooms" class="stack"></div>
+      <p class="muted" id="list-empty" hidden data-es="Sin salas compartidas">No shared rooms</p>
+    </aside>
+    <main class="stack">
+      <p id="error" class="error" role="alert"></p>
+      <div id="empty"><h2 data-es="Conversaciones compartidas">Shared conversations</h2><p id="status" class="muted"></p></div>
+      <section id="detail" class="stack" hidden>
+        <div class="toolbar">
+          <button type="button" id="back" data-es="Volver">Back</button>
+          <div class="grow"><h2 id="room-title">Room</h2><p class="muted" id="target"></p></div>
+          <details id="manage" hidden>
+            <summary aria-label="Room actions">•••</summary>
+            <div class="menu stack">
+              <button type="button" id="edit" data-es="Editar nombre">Edit name</button>
+              <button type="button" id="close-room" data-es="Cerrar sala">Close room</button>
+              <button type="button" id="reopen-room" data-es="Reabrir sala">Reopen room</button>
+              <button type="button" id="delete" class="danger" data-es="Eliminar sala">Delete room</button>
+            </div>
+          </details>
+        </div>
+        <p id="closed" class="muted" hidden data-es="Sala cerrada. Al reabrirla tendrás que volver a invitar a los miembros.">Room closed. Reopening requires new invitations.</p>
+        <div id="active" class="stack">
+          <nav class="toolbar">
+            <button type="button" id="chat-tab">Chat</button>
+            <button type="button" id="members-tab"></button>
+            <button type="button" id="specs-tab">Specs</button>
+          </nav>
+          <section id="chat-view" class="stack">
+            <div id="messages" aria-live="polite"></div>
+            <section id="requests" aria-label="Agent requests"></section>
+            <textarea id="prompt" aria-label="Message" maxlength="16384" placeholder="Write a message…" disabled></textarea>
+            <div class="toolbar"><span id="send-status" class="muted grow" role="status"></span><button type="button" id="send" class="primary" data-es="Enviar" disabled>Send</button></div>
+            <button type="button" id="check-send" data-es="Comprobar entrega incierta" hidden>Check uncertain delivery</button>
+          </section>
+          <section id="members-view" class="stack" hidden>
+            <div id="members" class="stack"></div>
+            <div id="invite-form" class="stack" hidden>
+              <p class="muted" data-es="Los invitados podrán ver el historial y usar los permisos del agente del propietario.">Invite only trusted users. They can see the history and use the owner's agent permissions.</p>
+              <div class="toolbar"><input id="member" class="grow" aria-label="Member username" placeholder="Username" maxlength="64" required>
+              <button type="button" class="primary" id="invite" data-es="Invitar">Invite</button></div>
+            </div>
+          </section>
+          <section id="specs-view" class="stack" hidden>
+            <div id="specs" class="toolbar"></div>
+            <section id="editor" class="stack hidden">
+              <strong id="spec-name"></strong>
+              <textarea id="spec-text" aria-label="Spec contents"></textarea>
+              <div class="toolbar"><button type="button" class="primary" id="save-spec" data-es="Guardar">Save spec</button>
+              <button type="button" id="release-spec" data-es="Salir del editor">Release editor</button></div>
+              <span id="spec-status" class="muted"></span>
+            </section>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="room-dialog" aria-labelledby="dialog-title">
+    <div class="stack" id="room-form">
+      <h2 id="dialog-title">Room</h2>
+      <div id="source" class="stack">
+        <label><span data-es="Proyecto">Project</span><select id="project"></select></label>
+        <label><span data-es="Sesión de chat">Chat session</span><select id="session"></select></label>
+        <button type="button" id="reload" data-es="Actualizar sesiones">Refresh sessions</button>
       </div>
-      <p id="status" class="muted">Loading…</p>
-    </section>
-    <section id="messages" class="panel" aria-live="polite"></section>
-    <section id="requests" class="panel" aria-label="Agent requests"></section>
-    <section class="panel">
-      <textarea id="prompt" aria-label="Message" maxlength="16384" placeholder="Write a message…" disabled></textarea>
-      <div class="toolbar"><button type="button" id="send" disabled>Send</button><span id="send-status" class="muted" role="status"></span></div>
-      <button type="button" id="check-send" hidden>Check uncertain delivery</button>
-    </section>
-    <section class="panel"><strong>Specs</strong><div id="specs" class="muted">Select a room.</div></section>
-    <section id="editor" class="panel hidden">
-      <strong id="spec-name"></strong>
-      <textarea id="spec-text" aria-label="Spec contents"></textarea>
-      <button type="button" id="save-spec">Save spec</button>
-      <button type="button" id="release-spec">Release editor</button>
-      <span id="spec-status" class="muted"></span>
-    </section>
-    <p id="error" class="error" role="alert"></p>
-    <dialog id="discard">
-      <form method="dialog">
-        <p id="discard-message"></p>
-        <button type="submit" value="keep" autofocus>Keep editing</button>
-        <button type="submit" value="discard">Discard changes</button>
-      </form>
-    </dialog>
-  </main>
+      <label id="name-row"><span data-es="Nombre de la sala">Room name</span><input id="room-name" maxlength="100" required></label>
+      <p id="form-info" class="muted"></p>
+      <p id="form-error" class="error" role="alert"></p>
+      <div class="toolbar">
+        <button type="button" id="cancel" data-es="Cancelar">Cancel</button>
+        <button type="button" id="share" class="primary" disabled>Create room</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="discard"><div class="stack">
+    <p id="discard-message"></p>
+    <div class="toolbar"><button type="button" id="keep" data-es="Seguir editando">Keep editing</button>
+    <button type="button" id="discard-confirm" data-es="Descartar cambios">Discard changes</button></div>
+  </div></dialog>
   <script src="./main.js"></script>
 </body>
 </html>

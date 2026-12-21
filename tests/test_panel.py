@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 CHROME = shutil.which("google-chrome") or shutil.which("chromium")
+if not CHROME and Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome").is_file():
+    CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ROOT = Path(__file__).resolve().parents[1]
 
 

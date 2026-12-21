@@ -1,0 +1,272 @@
+import { call, element, host, showError, type Room } from "./api";
+
+const dialog = element<HTMLDialogElement>("room-dialog");
+const project = element<HTMLSelectElement>("project");
+const sessions = element<HTMLSelectElement>("session");
+const name = element<HTMLInputElement>("room-name");
+const submit = element<HTMLButtonElement>("share");
+const info = element("form-info");
+const error = element("form-error");
+const member = element<HTMLInputElement>("member");
+const menu = element<HTMLDetailsElement>("manage");
+const create = element<HTMLButtonElement>("create");
+const tabs = ["chat", "members", "specs"];
+let spanish = false;
+let owner = false;
+let current: Room | undefined;
+let saving = false;
+let generation = 0;
+let target: { sessionId: string; sessionTitle: string } | undefined;
+let action: "create" | "edit" | "delete" = "create";
+let original: Room | undefined;
+
+export function t(en: string, es: string) {
+  return spanish ? es : en;
+}
+
+export function localize(locale: string) {
+  spanish = locale.startsWith("es");
+  document.documentElement.lang = spanish ? "es" : "en";
+  for (const node of document.querySelectorAll<HTMLElement>("[data-es]")) {
+    node.dataset.en ??= node.textContent ?? "";
+    node.textContent = t(node.dataset.en, node.dataset.es ?? "");
+  }
+  member.placeholder = t("Username", "Usuario");
+  element<HTMLTextAreaElement>("prompt").placeholder = t("Write a message…", "Escribe un mensaje…");
+}
+
+function showTab(active: string) {
+  for (const tab of tabs) {
+    element(`${tab}-view`).hidden = tab !== active;
+    element(`${tab}-tab`).setAttribute("aria-pressed", String(tab === active));
+  }
+}
+
+function validate() {
+  submit.disabled = saving || (action !== "delete" && !name.value.trim()) ||
+    (action === "create" && (!project.value || !sessions.value));
+}
+
+function suggestName() {
+  const option = sessions.selectedOptions[0];
+  name.value = (option?.dataset.title ?? option?.text ?? "").slice(0, 100);
+  validate();
+}
+
+async function loadSessions() {
+  const request = ++generation;
+  sessions.replaceChildren();
+  error.textContent = "";
+  info.textContent = t("Loading sessions…", "Cargando sesiones…");
+  suggestName();
+  try {
+    const list = await call("sessions.list", { projectId: project.value });
+    if (request !== generation) return;
+    sessions.replaceChildren(...list.map(s => {
+      const option = new Option(`${s.title} · ${s.id}`, s.id);
+      option.dataset.title = s.title;
+      return option;
+    }));
+    info.textContent = list.length ? "" : t("Start a chat in this project, then refresh sessions.",
+      "Abre un chat en este proyecto y actualiza las sesiones.");
+    suggestName();
+  } catch (reason) {
+    if (request !== generation) return;
+    info.textContent = "";
+    error.textContent = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+function openForm(mode: typeof action, room?: Room) {
+  if (dialog.open || saving) return;
+  original = room;
+  action = mode;
+  const creating = mode === "create";
+  const deleting = mode === "delete";
+  const label = creating ? t("Create room", "Crear sala") :
+    deleting ? t("Delete room", "Eliminar sala") : t("Edit name", "Editar nombre");
+  element("dialog-title").textContent = label;
+  submit.textContent = mode === "edit" ? t("Save", "Guardar") : label;
+  submit.className = deleting ? "danger" : "primary";
+  element("source").hidden = !creating;
+  element("name-row").hidden = deleting;
+  name.disabled = deleting;
+  name.value = room?.name ?? "";
+  info.textContent = room ? `${room.name} · ${room.projectId} · ${room.sessionTitle}` : "";
+  error.textContent = "";
+  if (deleting) info.textContent += t(
+    ". Permanently remove this room for everyone? The original chat, files and already submitted work remain.",
+    ". ¿Eliminar esta sala para todos? Se conservan el chat, los archivos y las tareas ya enviadas.");
+  if (creating) {
+    element("reload").hidden = !!target;
+    if (target) {
+      sessions.replaceChildren(new Option(target.sessionTitle || target.sessionId, target.sessionId));
+      suggestName();
+    } else {
+      void loadSessions();
+    }
+  }
+  validate();
+  dialog.showModal();
+  if (deleting) element("cancel").focus();
+}
+
+function openTarget() {
+  if (!target || dialog.open || !project.value || saving) return;
+  if (owner) openForm("create");
+}
+
+export function setIdentity(username: string, isOwner: boolean, projects: { id: string }[]) {
+  owner = isOwner;
+  element("identity").textContent = `${username} · ${owner ? t("Owner", "Propietario") : t("Member", "Miembro")}`;
+  create.hidden = !owner;
+  create.disabled = !projects.length;
+  project.replaceChildren(...projects.map(p => new Option(p.id, p.id)));
+  openTarget();
+}
+
+function renderMembers(room: Room) {
+  element("members-tab").textContent = `${t("Members", "Participantes")} (${room.members.length})`;
+  element("invite-form").hidden = !owner;
+  const rows = room.members.map(user => {
+    const row = document.createElement("div");
+    row.className = "toolbar";
+    const label = document.createElement("span");
+    label.className = "grow";
+    const role = user.role === "owner" ? t("Owner", "Propietario") : t("Member", "Miembro");
+    label.textContent = `${user.username} · ${role}`;
+    row.append(label);
+    if (owner && user.role === "member") {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = t("Remove", "Retirar");
+      remove.onclick = () => void manage("rooms.revoke", room, user.username);
+      row.append(remove);
+    }
+    return row;
+  });
+  element("members").replaceChildren(...rows);
+}
+
+let lastList = "";
+export function renderRooms(list: Room[], room?: Room) {
+  const changed = current?.id !== room?.id || current?.state !== room?.state;
+  const signature = JSON.stringify([list, room?.id, spanish]);
+  if (signature === lastList) return;
+  lastList = signature;
+  current = room;
+  document.body.classList.toggle("selected", !!room);
+  element("rooms").replaceChildren(...list.map(item => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.id = item.id;
+    button.setAttribute("aria-current", String(room?.id === item.id));
+    const meta = document.createElement("small");
+    const state = item.state === "active" ? t("Active", "Activa") : t("Closed", "Cerrada");
+    meta.textContent = `${item.projectId} · ${state} · ${item.members.length}`;
+    button.append(item.name, meta);
+    button.onclick = () => void navigate(item.id);
+    return button;
+  }));
+  if (changed) {
+    menu.open = false;
+    member.value = "";
+    showTab("chat");
+    if (original && original.id !== room?.id) dialog.close();
+  }
+  element("list-empty").hidden = !!list.length;
+  element("detail").hidden = !room;
+  element("empty").hidden = !!room;
+  element("status").textContent = owner && !project.value ? t("Configure a project first.", "Configura primero un proyecto.") :
+    list.length ? t("Choose a room.", "Selecciona una sala.") :
+    owner ? t("Create a room from an existing chat.", "Crea una sala a partir de un chat existente.") :
+      t("Ask the owner to invite you.", "Pide al propietario que te invite.");
+  element("room-title").textContent = room?.name ?? "";
+  element("target").textContent = room ? `${room.projectId} · ${room.sessionTitle}` : "";
+  element("target").title = room?.sessionId ?? "";
+  menu.hidden = !owner;
+  const active = room?.state === "active";
+  element("active").hidden = !active;
+  element("closed").hidden = active;
+  element("close-room").hidden = !active;
+  element("reopen-room").hidden = active;
+  if (room && active) renderMembers(room);
+  else element("members").replaceChildren();
+}
+
+type Navigate = (id: string, confirm?: boolean) => Promise<void>;
+let navigate: Navigate;
+let canLeave: () => Promise<boolean>;
+
+async function manage(op: "rooms.invite" | "rooms.revoke" | "rooms.close" | "rooms.reopen", room: Room, username = "") {
+  if (saving || current?.id !== room.id) return;
+  menu.open = false;
+  saving = true;
+  try {
+    if (op === "rooms.close" && !await canLeave()) return;
+    if (current?.id !== room.id) return;
+    await call(op, { roomId: room.id, username });
+    if (current?.id !== room.id) return;
+    if (op === "rooms.invite") member.value = "";
+    await navigate(room.id, false);
+  } catch (reason) { showError(reason); }
+  finally { saving = false; }
+}
+
+async function save() {
+  if (saving || submit.disabled) return;
+  saving = true;
+  validate();
+  try {
+    let id = "";
+    if (action === "create") {
+      const input = { projectId: project.value, sessionId: sessions.value, name: name.value };
+      if (!await canLeave()) return;
+      id = (await call("rooms.share", input)).id;
+    } else if (original) {
+      const input = { roomId: original.id, revision: original.revision };
+      if (action === "delete") {
+        if (!await canLeave()) return;
+        await call("rooms.delete", input);
+      } else {
+        id = (await call("rooms.update", { ...input, name: name.value })).id;
+      }
+    }
+    dialog.close();
+    await navigate(id, false);
+  } catch (reason) {
+    error.textContent = reason instanceof Error ? reason.message : String(reason);
+  } finally { saving = false; validate(); }
+}
+
+export function bindRooms(go: Navigate, confirm: () => Promise<boolean>) {
+  navigate = go;
+  canLeave = confirm;
+  for (const tab of tabs) element(`${tab}-tab`).onclick = () => showTab(tab);
+  create.onclick = () => openForm("create");
+  element("back").onclick = () => void navigate("");
+  element("reload").onclick = () => void loadSessions();
+  project.onchange = () => { if (!target) void loadSessions(); };
+  sessions.onchange = suggestName;
+  name.oninput = validate;
+  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  dialog.onclose = () => { generation++; target = undefined; original = undefined; };
+  element("cancel").onclick = () => { if (!saving) dialog.close(); };
+  // The host's sandbox permits scripts but blocks native form submission.
+  submit.onclick = () => void save();
+  name.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) submit.click(); };
+  for (const mode of ["edit", "delete"] as const) {
+    element(mode).onclick = () => { menu.open = false; if (current) openForm(mode, current); };
+  }
+  element("close-room").onclick = () => { if (current) void manage("rooms.close", current); };
+  element("reopen-room").onclick = () => { if (current) void manage("rooms.reopen", current); };
+  member.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) element("invite").click(); };
+  element("invite").onclick = () => {
+    if (current && member.value.trim()) void manage("rooms.invite", current, member.value.trim());
+  };
+  host.onItem(item => {
+    if (dialog.open || !item || !("kind" in item) || item.kind !== "session" || item.action !== "share-session") return;
+    target = item;
+    openTarget();
+  });
+}

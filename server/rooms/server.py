@@ -9,6 +9,23 @@ from .storage import ACCEPTED, CANCELLED, UNCERTAIN, Store
 
 PROTOCOL_VERSION = 1
 MAX_FIELD_CHARS = 256
+MAX_ROOM_NAME = 100
+
+
+def room_name(data: dict) -> str:
+    name = required(data, "name").strip()
+    if len(name) > MAX_ROOM_NAME or not name.isprintable():
+        raise RoomsError("INVALID", "Room names must contain 1–100 printable characters.")
+    return name
+
+
+def session_title(session: dict) -> str:
+    title = session.get("title")
+    if isinstance(title, str):
+        title = " ".join(title.split())[:MAX_ROOM_NAME]
+        if title and title.isprintable():
+            return title
+    return session["id"][:MAX_ROOM_NAME]
 
 
 def required(data: dict, key: str) -> str:
@@ -60,7 +77,7 @@ class RoomsServer:
             return self.store.list_rooms(actor)
         if op == "rooms.get":
             return self.store.room(required(data, "roomId"), actor)
-        if op == "projects.list" or op.startswith("rooms."):
+        if op in {"projects.list", "sessions.list"} or op.startswith("rooms."):
             if not owner:
                 raise RoomsError("FORBIDDEN", "configured owner required")
             return self._manage(op, data)
@@ -72,24 +89,46 @@ class RoomsServer:
             return self._chat(op, room, actor, data)
         return self._agent_request(op, room, actor, data)
 
+    def _eligible(self, project: str, session: dict) -> bool:
+        location = session.get("location") or {}
+        directory = location.get("directory")
+        if not isinstance(directory, str) or not Path(directory).is_absolute():
+            return False
+        root = Path(directory).resolve()
+        expected = self.config.session_directories.get(project)
+        return (not session.get("parentID") and not location.get("workspaceID")
+                and (session.get("time") or {}).get("archived") is None
+                and (expected is None or root == expected)
+                and self.specs.root(project).is_relative_to(root))
+
     def _manage(self, op: str, data: dict):
         owner = self.config.owner
         if op == "projects.list":
             return [{"id": key} for key in sorted(self.config.projects)]
-        if op == "rooms.share":
+        if op in {"rooms.share", "sessions.list"}:
             project = required(data, "projectId")
             if project not in self.config.projects:
                 raise RoomsError("NOT_FOUND", "project not found")
+            if op == "sessions.list":
+                directory = self.config.session_directories.get(project)
+                if not directory:
+                    raise RoomsError("INVALID", "Configure the project directory or use Share in Rooms on a chat.")
+                return [{"id": item["id"], "title": session_title(item)}
+                        for item in self.opencode.sessions(str(directory))
+                        if isinstance(item.get("id"), str) and self._eligible(project, item)]
             session_id = required(data, "sessionId")
             session = self.opencode.session(session_id)
-            directory = (session.get("location") or {}).get("directory")
-            if not isinstance(directory, str) or not Path(directory).is_absolute():
-                raise RoomsError("INVALID", "session has no local project directory")
-            if not self.specs.root(project).is_relative_to(Path(directory).resolve()):
-                raise RoomsError("FORBIDDEN", "spec root is outside the session directory")
-            return self.store.create_room(project, session_id, owner)
+            if not self._eligible(project, session):
+                raise RoomsError("FORBIDDEN", "Choose an active top-level chat in this project.")
+            title = session_title(session)
+            name = room_name(data) if "name" in data else title
+            return self.store.create_room(project, session_id, owner, name, title)
 
         room_id = required(data, "roomId")
+        if op == "rooms.update":
+            return self.store.rename_room(room_id, owner, data.get("revision", 0), room_name(data))
+        if op == "rooms.delete":
+            return self.store.delete_room(room_id, owner, data.get("revision", 0))
         if op == "rooms.invite":
             username = required(data, "username")
             if username not in self.config.members:

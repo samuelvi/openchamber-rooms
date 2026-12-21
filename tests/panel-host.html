@@ -38,6 +38,7 @@ function service({op, input}) {
     case "rooms.list": return rooms;
     case "rooms.share":
       rooms.push({id: `room_${input.sessionId}`, sessionId: input.sessionId, projectId: input.projectId,
+                  name: input.name, revision: 1, sessionTitle: input.sessionId,
                   state: "active", role: "owner", members: [{username: "room1", role: "owner"}]});
       return rooms.at(-1);
     case "chat.history": return {room, submissions, messages: [{role: "user", text: room.sessionId}]};
@@ -115,14 +116,13 @@ async function run() {
   await waitFor(() => replyForm, "form submission");
   assert(replyForm.answer.enabled === true && replyForm.answer.count === 3, "incorrect form answers");
   post({type: "item", payload: {item: item("ses_b")}});
-  await waitFor(() => !el("share").disabled, "second item");
+  await waitFor(() => el("room-dialog").open && el("session").value === "ses_b", "second item");
   el("share").click();
   await waitFor(() => el("messages").textContent.includes("ses_b"), "shared room not selected");
   delayed = true;
   el("refresh").click();
   await waitFor(() => typeof delayed === "function", "delayed history");
-  el("rooms").value = "room_ses_a";
-  el("rooms").dispatchEvent(new Event("change"));
+  el("rooms").querySelector('[data-id="room_ses_a"]').click();
   await waitFor(() => el("messages").textContent.includes("ses_a"), "switch");
   delayed();
   assert(el("prompt").maxLength === 16384, "incorrect prompt length limit");
