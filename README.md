@@ -41,8 +41,9 @@ GitHub Actions tests the tagged code, builds the packages and publishes them wit
 
 ## Local development
 
-Run `make test-web` for a disposable two-user browser test. For a manual session, use `make test-web-up` and
-`make test-web-access` in a private terminal. See [Web tests](docs/docker-build.md#web-tests).
+Run `make dev-demo-up` for the [two-user Docker demo](docs/dev-demo.md) with a shared room ready to use.
+For a manual session with no rooms, use `make test-web-up`. Run `make test-web` for a disposable two-user browser
+test. See [Web tests](docs/docker-build.md#web-tests).
 
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
 tests. See [Docker build and test environment](docs/docker-build.md).

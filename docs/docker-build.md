@@ -61,7 +61,8 @@ project, runs the browser suite and removes that project's container and network
 temporary directory printed by the command. Image creation needs network access and enough space for Chromium,
 Node 24, Python 3.12 and both applications. The web fixture has its own network and no host project mounts.
 
-For manual testing:
+For a preconfigured room and two members, use the [development demo](dev-demo.md).
+For manual testing starting with no rooms:
 
 1. Run `make test-web-up`. The two Web addresses bind to random loopback ports. Starting a new build can replace
    the disposable container and its contents.

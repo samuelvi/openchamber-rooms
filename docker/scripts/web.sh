@@ -4,6 +4,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 checkout="$(printf %s "$root" | sha256sum | cut -c1-12)"
 project="rooms-web-${checkout}"
+if [[ "$1" == dev-demo-* ]]; then
+  project="${project}-demo"
+fi
 compose() {
   docker compose -p "$project" -f "$root/docker/test/web/compose.yml" "$@"
 }
@@ -25,17 +28,20 @@ case "$1" in
     compose cp web:/tmp/evidence/. "$artifacts"
     exit "$result"
     ;;
-  test-web-up)
+  test-web-up|dev-demo-up)
     up
+    if [[ "$1" == dev-demo-up ]]; then
+      compose exec -T --user room1 web python3 docker/test/web/seed.py
+    fi
     printf 'Owner: http://%s\nMember: http://%s\n' "$(compose port web 3101)" "$(compose port web 3102)"
     ;;
-  test-web-access)
+  test-web-access|dev-demo-access)
     for port in 3101 3102; do
       printf 'http://%s\n' "$(compose port web "$port")"
       compose exec -T web cat "/run/web-$port"
       printf '\n'
     done
     ;;
-  test-web-down) compose down ;;
+  test-web-down|dev-demo-down) compose down ;;
   *) exit 2 ;;
 esac
