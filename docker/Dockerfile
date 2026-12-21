@@ -28,9 +28,10 @@ RUN apt-get update \
 COPY requirements-lint.txt ./
 RUN python3 -m pip install --no-cache-dir -r requirements-lint.txt
 ENV RUFF_CACHE_DIR=/tmp/ruff MYPY_CACHE_DIR=/tmp/mypy
-COPY . .
+# The jobs run as the checkout owner, including when source files are mode 0600.
+COPY --chown=${LOCAL_UID} . .
 CMD ["make", "lint"]
 
 FROM toolchain AS build
-COPY . .
+COPY --chown=${LOCAL_UID} . .
 CMD ["bash", "docker/scripts/build.sh"]
