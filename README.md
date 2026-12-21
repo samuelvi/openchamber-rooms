@@ -3,8 +3,16 @@
 Share an owner's OpenCode session with OpenChamber Web users. Each user keeps their own instance.
 
 **Status:** prototype. A two-user Docker test covers chat and spec editing with synthetic data. Checks through
-the managed OpenChamber proxy covered read access. See [validation status](docs/validation.md) for the remaining
-checks and [security policy](SECURITY.md) for private reports.
+the managed OpenChamber proxy covered read access.
+
+## Documentation
+
+- [Two-user Docker demo](docs/dev-demo.md) — start a ready-to-use room with an owner and an invited member.
+- [Docker build and test environment](docs/docker-build.md) — build packages, run tests and publish a release.
+- [Administration](docs/administration.md) — configure accounts, install the service and upgrade or roll back.
+- [Validation status](docs/validation.md) — check tested versions, coverage and remaining integration checks.
+- [Security policy](SECURITY.md) — understand the trust model and report issues privately.
+- [Example configuration](config.example.json) and [Rooms API contract](contracts/v1.json).
 
 ## Sharing through rooms
 
@@ -36,7 +44,7 @@ Verify both archives in the download directory before installing them.
 sha256sum --check SHA256SUMS
 ```
 
-Pushing a new version tag such as `v0.1.0` triggers the [release workflow](.github/workflows/release.yml).
+Pushing a new `vMAJOR.MINOR.PATCH` tag triggers the [release workflow](.github/workflows/release.yml).
 GitHub Actions tests the tagged code, builds the packages and publishes them with generated release notes.
 
 ## Local development
@@ -46,7 +54,7 @@ For a manual session with no rooms, use `make test-web-up`. Run `make test-web` 
 test. See [Web tests](docs/docker-build.md#web-tests).
 
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
-tests. See [Docker build and test environment](docs/docker-build.md).
+tests.
 
 The server requires Linux and Python 3.12+. For the full backend suite, use Docker: some tests require Linux peer
 credentials and separate UIDs. The bridge test uses Node, and the panel test uses Chrome or Chromium and a built
