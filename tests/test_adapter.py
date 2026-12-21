@@ -13,6 +13,40 @@ from rooms.opencode import OpenCode, conversation
 
 
 class AdapterTests(unittest.TestCase):
+    def test_local_proxy_does_not_send_credentials_or_follow_redirects(self):
+        for url in ("http://example.com:3000", "http://127.0.0.1:3000@other", "http://127.0.0.1:0"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                OpenCode(url, password=None)
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                requests.append((self.path, self.headers.get("Authorization")))
+                if self.path.endswith("/redirect"):
+                    self.send_response(302)
+                    self.send_header("Location", "/api/session/other")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"data":{"id":"ses_test"}}')
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                adapter = OpenCode(f"http://127.0.0.1:{server.server_port}", password=None)
+                self.assertEqual(adapter.session("ses_test"), {"id": "ses_test"})
+                with self.assertRaises(RoomsError):
+                    adapter.session("redirect")
+                self.assertEqual(requests, [("/api/session/ses_test", None), ("/api/session/redirect", None)])
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_history_keeps_valid_text_around_malformed_blocks(self):
         messages: list[dict] = [
             {"id": "m1", "type": "user", "text": "Question"},

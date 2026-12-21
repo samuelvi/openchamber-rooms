@@ -5,6 +5,7 @@ import re
 import urllib.error
 import urllib.request
 
+from .config import is_loopback_proxy
 from .errors import RoomsError
 from .limits import MAX_CHAT_BYTES, MAX_MESSAGE_BYTES, MAX_UPSTREAM_BYTES
 
@@ -44,15 +45,28 @@ def conversation(messages: list[dict]) -> list[dict]:
     return list(reversed(result))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class OpenCode:
-    def __init__(self, base_url: str, password: str, timeout: float = REQUEST_TIMEOUT_SECONDS):
-        password = password.strip()
-        if not password:
-            raise ValueError("OpenCode password is required")
+    def __init__(self, base_url: str, password: str | None, timeout: float = REQUEST_TIMEOUT_SECONDS):
         self.base_url = base_url
         self.timeout = timeout
-        token = base64.b64encode(f"opencode:{password}".encode()).decode()
-        self._authorization = f"Basic {token}"
+        self._authorization: str | None = None
+        if password is None:
+            if not is_loopback_proxy(base_url):
+                raise ValueError("OpenChamber proxy must be on loopback")
+            # Only the owner's local OpenChamber may forward requests to managed OpenCode.
+            self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        else:
+            password = password.strip()
+            if not password:
+                raise ValueError("OpenCode password is required")
+            token = base64.b64encode(f"opencode:{password}".encode()).decode()
+            self._authorization = f"Basic {token}"
+            self._opener = urllib.request.build_opener()
 
     @staticmethod
     def identifier(value):
@@ -76,9 +90,10 @@ class OpenCode:
             self.base_url + path, data=data, method=method,
             headers={"Accept": "application/json", "Content-Type": "application/json"},
         )
-        request.add_unredirected_header("Authorization", self._authorization)
+        if self._authorization:
+            request.add_unredirected_header("Authorization", self._authorization)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 payload = response.read(MAX_UPSTREAM_BYTES + 1)
                 if len(payload) > MAX_UPSTREAM_BYTES:
                     raise RoomsError("OFFLINE", "OpenCode response too large")

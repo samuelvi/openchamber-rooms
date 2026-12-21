@@ -42,6 +42,21 @@ class ConfigCheckTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_managed_opencode_uses_only_the_local_web_port(self):
+        raw = {"socket_path": "sock", "database_path": "db", "owner": "owner", "openchamber_port": 3000}
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rooms.json"
+            path.write_text(json.dumps(raw))
+            config = load_config(path)
+            self.assertEqual(config.opencode_url, "http://127.0.0.1:3000")
+            self.assertIsNone(config.opencode_password_file)
+            for other in ({"opencode_url": "https://example.com"}, {"opencode_password_file": "password"},
+                          {"openchamber_port": 0}, {"openchamber_port": 65536}, {"openchamber_port": True},
+                          {"openchamber_port": "3000@other"}):
+                path.write_text(json.dumps(raw | other))
+                with self.subTest(other=other), self.assertRaises(ValueError):
+                    load_config(path)
+
     def test_password_file_is_required(self):
         raw = json.loads((Path(__file__).parents[1] / "config.example.json").read_text())
         del raw["opencode_password_file"]

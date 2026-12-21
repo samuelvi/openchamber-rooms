@@ -29,7 +29,8 @@ class RoomsServer:
     def __init__(self, config: Config, adapter=None):
         self.config = config
         if adapter is None:
-            password = config.opencode_password_file.read_text(encoding="utf-8")
+            password_file = config.opencode_password_file
+            password = password_file.read_text(encoding="utf-8") if password_file is not None else None
             adapter = OpenCode(config.opencode_url, password)
         self.opencode = adapter
         self.store = Store(config.database_path)

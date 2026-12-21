@@ -9,12 +9,20 @@ from urllib.parse import urlsplit
 DEFAULT_SPEC_SUFFIX = ".md"
 
 
+def is_loopback_proxy(url: str) -> bool:
+    try:
+        port = urlsplit(url).port
+    except ValueError:
+        return False
+    return bool(port) and url == f"http://127.0.0.1:{port}"
+
+
 @dataclass(frozen=True)
 class Config:
     socket_path: Path
     database_path: Path
     opencode_url: str
-    opencode_password_file: Path
+    opencode_password_file: Path | None
     owner: str
     members: tuple[str, ...]
     projects: dict[str, Path]
@@ -38,11 +46,22 @@ def load_config(path: Path) -> Config:
     members = raw.get("members", [])
     if not isinstance(members, list) or not all(isinstance(item, str) for item in members):
         raise ValueError("members must be a list of usernames")
+    if "openchamber_port" in raw:
+        if "opencode_url" in raw or "opencode_password_file" in raw:
+            raise ValueError("choose either the OpenChamber proxy or direct OpenCode access")
+        port = raw["openchamber_port"]
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("openchamber_port must be an integer from 1 to 65535")
+        url = f"http://127.0.0.1:{port}"
+        password_file = None
+    else:
+        url = str(raw["opencode_url"]).rstrip("/")
+        password_file = local(raw["opencode_password_file"])
     return Config(
         socket_path=local(raw["socket_path"]),
         database_path=local(raw["database_path"]),
-        opencode_url=str(raw["opencode_url"]).rstrip("/"),
-        opencode_password_file=local(raw["opencode_password_file"]),
+        opencode_url=url,
+        opencode_password_file=password_file,
         owner=str(raw["owner"]),
         members=tuple(members),
         projects={key: local(value).resolve() for key, value in projects.items()},
@@ -86,7 +105,10 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
         if not root.is_dir():
             problems.append(f"project root does not exist: {project}")
     password = config.opencode_password_file
-    if not password.is_file():
+    if password is None:
+        if not is_loopback_proxy(config.opencode_url):
+            problems.append("the OpenChamber proxy requires a local port")
+    elif not password.is_file():
         problems.append("OpenCode password file does not exist")
     elif password.stat().st_mode & 0o077:
         problems.append("OpenCode password file must not be group/world readable")

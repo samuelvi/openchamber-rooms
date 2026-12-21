@@ -50,12 +50,18 @@ participate. A process lock enforces one server per database; use a distinct soc
   actions, a conditional form field, a late history response, message routing, a disconnected editor and a large save.
   The test skips when the browser is absent.
 
+## Live integration checks
+
+On OpenChamber Web 2.11.1 the uploaded extension connected to the Rooms socket through the host service.
+Browser checks confirmed that the owner could select projects and that two distinct member accounts had no owner
+controls. With a temporary Rooms database, the owner could resolve existing sessions and read history, permission
+requests and forms through the protected local OpenChamber proxy. These checks did not submit prompts or invite
+other accounts to existing sessions.
+
 ## Required before real-data use
 
-- Verify the SDK service environment, socket mapping, and browser installation against the supported OpenChamber
-  version.
-- Verify OpenCode session, prompt, history, permission, and question APIs against the target version.
-- Exercise the owner and two distinct Linux collaborator accounts through actual web instances.
+- Verify prompt delivery, permission decisions and form replies against the target OpenCode version.
+- Exercise a shared conversation with the owner and two distinct Linux collaborators through actual web instances.
 - Test membership revocation, room closure, concurrent submissions and saves, disconnects, and restart recovery.
 - Verify systemd startup after reboot and write access to configured spec roots.
 

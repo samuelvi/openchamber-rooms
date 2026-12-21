@@ -2,7 +2,8 @@
 
 Share an owner's OpenCode session with OpenChamber Web users. Each user keeps their own instance.
 
-**Status:** prototype. Real OpenChamber/OpenCode integration and browser-based multi-user validation remain pending.
+**Status:** prototype. The panel and read-only access to managed OpenCode have been tested with OpenChamber Web.
+See [validation status](docs/validation.md) for the remaining multi-user checks.
 
 ## Sharing through rooms
 
@@ -96,8 +97,7 @@ cooperating Rooms API clients, not external editors or agent writes.
 
 ## Validation limitations
 
-- Real-environment integration remains pending; see [validation status](docs/validation.md).
-- The real HTTP adapter requires an OpenCode URL and credential configured on the server; neither is sent to the
-  browser.
+- Configure either a direct OpenCode connection or the owner's protected local OpenChamber proxy on the server.
+  The panel never receives OpenCode credentials.
 - Tests use an injected adapter, local HTTP fixtures and a simulated browser host. There is no fallback mode for
   deployment.

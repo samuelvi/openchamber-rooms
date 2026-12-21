@@ -1,6 +1,6 @@
 # Administration
 
-This guide applies to the prototype. Validation against a real OpenCode server remains pending.
+This guide applies to the prototype. See [validation status](validation.md) before sharing sessions.
 
 ## Account and group names
 
@@ -31,15 +31,20 @@ sudo install --directory --owner room1 --group room-members --mode 0700 \
   /var/lib/openchamber-rooms
 ```
 
-Store the OpenCode password in a file readable only by the owner:
+Copy [`config.example.json`](../config.example.json) to `/etc/openchamber-rooms/rooms.json` and choose one connection
+mode. For a direct OpenCode connection, store the password in a file readable only by the owner:
 
 ```bash
 sudo install --owner room1 --group room-members --mode 0600 /dev/null \
   /etc/openchamber-rooms/opencode.password
 ```
 
-Populate the private file with the OpenCode password. Edit a copy of [`config.example.json`](../config.example.json) at
-`/etc/openchamber-rooms/rooms.json`. Do not store credentials in the repository.
+Populate the private file with the OpenCode password. Do not store credentials in the repository.
+
+If OpenChamber manages OpenCode and rotates its credentials, use the owner's protected local OpenChamber API.
+Replace both `opencode_url` and `opencode_password_file` with `"openchamber_port": 3000`, using the actual Web port.
+This option connects only to `127.0.0.1` and requires OS access controls that restrict the port to the owner and
+trusted services. Verify that other accounts cannot reach it. OpenChamber authenticates to OpenCode.
 
 Relative paths start at the directory containing the configuration file, regardless of the launch directory. Existing
 absolute paths still work. The example resolves to `/run/openchamber-rooms/rooms.sock`,
@@ -68,7 +73,7 @@ the owner can write them.
 Closing a room preserves its session and history. Reopening retains the owner but removes collaborator access; invite
 collaborators again explicitly.
 
-The server requires Linux, configured users, existing project roots, and a private password file. It uses `SO_PEERCRED`;
+The server requires Linux, configured users, existing project roots and a protected upstream. It uses `SO_PEERCRED`;
 it does not trust a username sent by the browser.
 
 ## Upgrade and rollback
