@@ -1,7 +1,7 @@
 import { call, element, showError, type Lease, type Room } from "./api";
 
 type Target = { roomId: string; projectId: string; path: string };
-type Editor = Target & Lease & { baseVersion: string; original: string; lost: boolean };
+type Editor = { target: Target; lease: Lease; baseVersion: string; original: string; lost: boolean };
 const LEASE_RENEWAL_MS = 30_000;
 const text = element<HTMLTextAreaElement>("spec-text");
 const save = element<HTMLButtonElement>("save-spec");
@@ -25,10 +25,9 @@ export function confirmDiscard(message: string): Promise<boolean> {
   });
 }
 
-async function release(target: Target & Lease) {
+async function release(target: Target, token: string) {
   try {
-    const { roomId, projectId, path, token } = target;
-    await call("specs.release", { roomId, projectId, path, token });
+    await call("specs.release", { ...target, token });
   } catch (error) {
     showError(error);
   }
@@ -40,7 +39,7 @@ export function closeEditor() {
   opening = null;
   editorPanel.classList.add("hidden");
   text.value = "";
-  if (previous && !previous.lost) void release(previous);
+  if (previous && !previous.lost) void release(previous.target, previous.lease.token);
 }
 
 export async function openSpec(room: Room, path: string) {
@@ -57,7 +56,7 @@ export async function openSpec(room: Room, path: string) {
     const spec = await call("specs.read", target);
     if (opening !== target) return;
     text.value = spec.text;
-    editor = { ...target, ...lease, baseVersion: spec.version, original: text.value, lost: false };
+    editor = { target, lease, baseVersion: spec.version, original: text.value, lost: false };
     lease = undefined;
     editorPanel.classList.remove("hidden");
     element("spec-name").textContent = path;
@@ -67,12 +66,12 @@ export async function openSpec(room: Room, path: string) {
     if (opening === target) showError(error);
   } finally {
     if (opening === target) opening = null;
-    if (lease) void release({ ...target, ...lease });
+    if (lease) void release(target, lease.token);
   }
 }
 
-function reservation({ roomId, projectId, path, token, generation }: Editor) {
-  return { roomId, projectId, path, token, generation };
+function reservation({ target, lease }: Editor) {
+  return { ...target, token: lease.token, generation: lease.generation };
 }
 
 save.addEventListener("click", async () => {
@@ -106,7 +105,7 @@ setInterval(async () => {
   renewing = true;
   try {
     const lease = await call("specs.renew", reservation(current));
-    if (editor === current) Object.assign(current, lease);
+    if (editor === current) current.lease = lease;
   } catch (error) {
     if (editor !== current) return;
     current.lost = true;

@@ -1,4 +1,4 @@
-import { call, element, host, RoomsError, showError, type History, type Room, type Submission } from "./api";
+import { call, element, hasErrorCode, host, showError, utf8, type History, type Room, type Submission } from "./api";
 import { closeEditor, confirmDiscard, dirty, openSpec } from "./editor";
 import { renderRequests } from "./requests";
 
@@ -33,7 +33,7 @@ let sharing = false;
 let managing = false;
 let lastHistory = "";
 
-type Pending = { roomId: string; nonce: string; text: string };
+type Pending = Pick<Submission, "nonce" | "text"> & { roomId: string };
 const pending = new Map<string, Pending>();
 const busy = new Set<string>();
 
@@ -71,12 +71,23 @@ function selectRoom(room?: Room) {
   updateControls();
 }
 
-function renderHistory(history: History) {
-  const { room, messages, submissions } = history;
+function renderRoomList(list: Room[], preferred: string) {
+  const byId = new Map(list.map(room => [room.id, room]));
+  const room = byId.get(preferred) ?? list[0];
+  for (const id of pending.keys()) {
+    if (byId.get(id)?.state !== "active") pending.delete(id);
+  }
+  rooms.replaceChildren(...list.map(item =>
+    new Option(`${item.projectId} · ${item.sessionId} · ${item.state}`, item.id)));
+  if (room) rooms.value = room.id;
+  selectRoom(room);
+  return room;
+}
+
+function renderHistory({ room, messages, submissions }: History) {
   const last = pending.get(room.id);
-  const submission = last
-    ? submissions.find(item => item.nonce === last.nonce && item.actor === username)
-    : submissions.find(item => item.actor === username && item.state === "uncertain");
+  const submission = submissions.find(item =>
+    item.actor === username && (last ? item.nonce === last.nonce : item.state === "uncertain"));
   if (submission && !busy.has(room.id)) {
     if (isFinal(submission.state)) {
       pending.delete(room.id);
@@ -110,14 +121,7 @@ async function refresh(preferred = rooms.value) {
   try {
     const list = await call("rooms.list");
     if (id !== refreshId) return;
-    const room = list.find(item => item.id === preferred) ?? list[0];
-    for (const id of pending.keys()) {
-      if (!list.some(item => item.id === id && item.state === "active")) pending.delete(id);
-    }
-    rooms.replaceChildren(...list.map(item =>
-      new Option(`${item.projectId} · ${item.sessionId} · ${item.state}`, item.id)));
-    if (room) rooms.value = room.id;
-    selectRoom(room);
+    const room = renderRoomList(list, preferred);
     if (room?.state !== "active") {
       status.textContent = room ? "Room closed. Reopening requires new invitations." : "No shared rooms.";
       return;
@@ -132,7 +136,7 @@ async function refresh(preferred = rooms.value) {
     element("error").textContent = "";
     for (const result of [history, requests, specs]) {
       if (result.status !== "rejected") continue;
-      if (result.reason instanceof RoomsError && result.reason.code === "FORBIDDEN") throw result.reason;
+      if (hasErrorCode(result.reason, "FORBIDDEN")) throw result.reason;
       showError(result.reason);
     }
     if (history.status === "fulfilled") renderHistory(history.value);
@@ -147,7 +151,7 @@ async function refresh(preferred = rooms.value) {
     if (!specs.value.length) specList.textContent = "No specs.";
   } catch (error) {
     if (id !== refreshId) return;
-    if (error instanceof RoomsError && error.code === "FORBIDDEN") selectRoom();
+    if (hasErrorCode(error, "FORBIDDEN")) selectRoom();
     showError(error);
   } finally {
     if (id === refreshId) refreshing = false;
@@ -206,7 +210,7 @@ async function submit(op: "chat.send" | "chat.confirm") {
   let item = pending.get(roomId);
   if (!item) {
     if (op === "chat.confirm" || !prompt.value.trim()) return;
-    if (new TextEncoder().encode(prompt.value).length > MAX_PROMPT_BYTES) {
+    if (utf8.encode(prompt.value).length > MAX_PROMPT_BYTES) {
       showError(`Message exceeds ${MAX_PROMPT_BYTES / 1024} KiB.`);
       return;
     }
@@ -223,8 +227,7 @@ async function submit(op: "chat.send" | "chat.confirm") {
     if (result.state === "accepted") prompt.value = "";
     await refresh();
   } catch (error) {
-    if (op === "chat.confirm" && error instanceof RoomsError &&
-        (error.code === "NOT_FOUND" || error.code === "FORBIDDEN")) {
+    if (op === "chat.confirm" && hasErrorCode(error, "NOT_FOUND", "FORBIDDEN")) {
       pending.delete(roomId);
     }
     if (selected?.id === roomId) showError(error);

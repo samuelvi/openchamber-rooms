@@ -17,8 +17,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
 from rooms.errors import RoomsError
+from rooms.limits import MAX_FRAME
 from rooms.server import PROTOCOL_VERSION, RoomsServer
-from rooms.transport import MAX_FRAME
 from tests.test_rooms import RoomsTestCase
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,13 +110,15 @@ class ConsistencyTests(RoomsTestCase):
 
     def test_restart_marks_inflight_delivery_uncertain(self):
         room = self.share_room()
-        self.server.store.submission(room["id"], "room1", "restart", "hello")
-        self.server.store.transition(room["id"], "room1", "restart", "dispatching")
+        submission, claimed = self.server.store.claim_submission(room["id"], "room1", "restart", "hello")
+        self.assertTrue(claimed)
+        self.assertEqual(submission["state"], "dispatching")
         self.server.store.db.close()
         self.server.store.process_lock.close()
         self.server = RoomsServer(self.server.config, self.server.opencode)
         result = self.server.store.submission_by_nonce(room["id"], "room1", "restart")
         self.assertEqual(result["state"], "uncertain")
+        self.assertEqual(result["message_id"], submission["message_id"])
 
     def test_repeated_reopen_keeps_new_members_and_leases(self):
         room = self.share_room()
@@ -131,17 +133,19 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(renewed["token"], lease["token"])
         self.assertEqual(renewed["generation"], lease["generation"])
 
-    def test_membership_revoked_while_waiting_for_forms(self):
-        room = self.share_room("user1")
+    def test_membership_revoked_while_waiting_for_opencode(self):
+        room = self.share_room()
 
-        def delayed_forms(session):
+        def delayed_response(session):
             self.call("room1", "rooms.revoke", roomId=room["id"], username="user1")
-            return [{"id": "frm_test"}]
+            return [{"id": "private", "type": "user", "text": "private"}]
 
-        self.server.opencode.forms = delayed_forms
-        with self.assertRaises(RoomsError) as error:
-            self.call("user1", "forms.list", roomId=room["id"])
-        self.assertEqual(error.exception.code, "FORBIDDEN")
+        for op, method in [("forms.list", "forms"), ("requests.list", "permissions"), ("chat.history", "messages")]:
+            with self.subTest(op=op), patch.object(self.server.opencode, method, delayed_response, create=True):
+                self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
+                with self.assertRaises(RoomsError) as error:
+                    self.call("user1", op, roomId=room["id"])
+                self.assertEqual(error.exception.code, "FORBIDDEN")
 
     def test_reconciliation_is_repeatable_and_never_resends(self):
         room = self.share_room()
@@ -281,6 +285,10 @@ class ConsistencyTests(RoomsTestCase):
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             results = list(pool.map(save, ["first", "second"]))
         self.assertCountEqual(results, ["saved", "STALE_VERSION"])
+        self.call("room1", "specs.release", **args, token=lease["token"])
+        args["path"] = "one.md"
+        next_lease = self.call("user1", "specs.acquire", **args)
+        self.assertNotEqual(next_lease["token"], lease["token"])
 
     @unittest.skipUnless(shutil.which("node") and hasattr(socket, "SO_PEERCRED"),
                          "requires Node and Linux")

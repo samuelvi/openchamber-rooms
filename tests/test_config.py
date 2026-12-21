@@ -1,14 +1,32 @@
 import json
+import os
+import pwd
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
-from rooms.config import load_config
+from rooms.config import Config, check_config, load_config
 
 
 class ConfigTests(unittest.TestCase):
+    def test_only_the_owner_can_serve(self):
+        uid = os.geteuid()
+        owner = pwd.getpwuid(uid).pw_name
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            password = root / "password"
+            password.write_text("test-only")
+            password.chmod(0o600)
+            config = Config(root / "socket", root / "db", "http://localhost", password, owner, (), {"main": root})
+            self.assertEqual(check_config(config, for_serve=True), [])
+            with patch("rooms.config.os.geteuid", return_value=uid + 1):
+                self.assertEqual(check_config(config), [])
+                self.assertEqual(check_config(config, for_serve=True),
+                                 [f"server must run as configured owner: {owner}"])
+
     def test_password_file_is_required(self):
         raw = json.loads((Path(__file__).parents[1] / "config.example.json").read_text())
         del raw["opencode_password_file"]
@@ -32,6 +50,7 @@ class ConfigTests(unittest.TestCase):
                     "owner": "room1", "opencode_url": "http://localhost:4096",
                 }))
                 config = load_config(path)
+                self.assertEqual(config.specs_suffix, ".md")
                 self.assertEqual(config.socket_path, base / "run/server.sock")
                 self.assertEqual(config.database_path, base / "state/rooms.db")
                 self.assertEqual(config.opencode_password_file, base / "config/password")

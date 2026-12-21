@@ -77,9 +77,16 @@ class RoomsTests(RoomsTestCase):
 
     def test_send_is_idempotent(self):
         room = self.share_room("user1")
-        first = self.call("user1", "chat.send", roomId=room["id"], nonce="n", text="hello")
-        again = self.call("user1", "chat.send", roomId=room["id"], nonce="n", text="hello")
-        self.assertEqual(first["message_id"], again["message_id"])
+        args = {"roomId": room["id"], "nonce": "n"}
+        first = self.call("user1", "chat.send", **args, text="hello")
+        again = self.call("user1", "chat.send", **args, text="hello")
+        self.assertEqual(first, again)
+        self.assertEqual(first["state"], "accepted")
+        self.assertEqual(first["message_id"], self.server.opencode.prompts[0][1])
+        for actor, text, code in [("user1", "different", "INVALID"), ("room1", "hello", "FORBIDDEN")]:
+            with self.subTest(actor=actor), self.assertRaises(RoomsError) as error:
+                self.call(actor, "chat.send", **args, text=text)
+            self.assertEqual(error.exception.code, code)
         self.assertEqual(len(self.server.opencode.prompts), 1)
 
     def test_message_limit_counts_utf8_bytes(self):
@@ -125,20 +132,14 @@ class RoomsTests(RoomsTestCase):
 
     def test_stale_spec_is_rejected(self):
         room = self.share_room()
-        lease = self.call("room1", "specs.acquire", projectId="main", path="one.md", roomId=room["id"])
-        read = self.call("room1", "specs.read", projectId="main", path="one.md", roomId=room["id"])
+        args = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
+        lease = self.call("room1", "specs.acquire", **args)
+        read = self.call("room1", "specs.read", **args)
+        changes = {**args, "token": lease["token"], "generation": lease["generation"], "text": "# Changed\n"}
         with self.assertRaises(RoomsError) as error:
-            self.call(
-                "room1", "specs.save", projectId="main", path="one.md", roomId=room["id"],
-                token=lease["token"], generation=lease["generation"],
-                baseVersion="stale", text="# Changed\n",
-            )
+            self.call("room1", "specs.save", **changes, baseVersion="stale")
         self.assertEqual(error.exception.code, "STALE_VERSION")
-        saved = self.call(
-            "room1", "specs.save", projectId="main", path="one.md", roomId=room["id"],
-            token=lease["token"], generation=lease["generation"],
-            baseVersion=read["version"], text="# Changed\n",
-        )
+        saved = self.call("room1", "specs.save", **changes, baseVersion=read["version"])
         self.assertEqual(saved["text"], "# Changed\n")
 
     def test_path_escape_and_non_member_are_rejected(self):

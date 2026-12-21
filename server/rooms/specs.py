@@ -4,19 +4,19 @@ import stat
 import tempfile
 from pathlib import Path
 
+from .config import DEFAULT_SPEC_SUFFIX
 from .errors import RoomsError
+from .limits import KIB, MAX_SPEC_BYTES
 from .storage import Store
-
-MAX_SPEC = 256 * 1024
 
 
 def _check_size(content: bytes) -> None:
-    if len(content) > MAX_SPEC:
-        raise RoomsError("INVALID", f"spec is larger than {MAX_SPEC // 1024} KiB")
+    if len(content) > MAX_SPEC_BYTES:
+        raise RoomsError("INVALID", f"spec is larger than {MAX_SPEC_BYTES // KIB} KiB")
 
 
 class Specs:
-    def __init__(self, roots: dict[str, Path], store: Store, suffix=".md"):
+    def __init__(self, roots: dict[str, Path], store: Store, suffix: str = DEFAULT_SPEC_SUFFIX):
         self.roots = roots
         self.store = store
         self.suffix = suffix
@@ -31,7 +31,7 @@ class Specs:
             raise RoomsError("OFFLINE", "project root is unavailable")
         return root
 
-    def path(self, project: str, relative: str) -> tuple[Path, str]:
+    def path(self, project: str, relative: str) -> Path:
         root = self.root(project)
         name = Path(relative)
         if name.parent != Path(".") or name.suffix != self.suffix:
@@ -41,7 +41,7 @@ class Specs:
             raise RoomsError("FORBIDDEN", "symbolic links are not allowed")
         if not candidate.is_file():
             raise RoomsError("NOT_FOUND", "spec file not found")
-        return candidate, candidate.name
+        return candidate
 
     @staticmethod
     def _snapshot(path: Path) -> dict:
@@ -51,7 +51,7 @@ class Specs:
             with os.fdopen(fd, "rb") as stream:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     raise RoomsError("INVALID", "expected a regular file")
-                content = stream.read(MAX_SPEC + 1)
+                content = stream.read(MAX_SPEC_BYTES + 1)
         except FileNotFoundError:
             raise RoomsError("NOT_FOUND", "spec file not found") from None
         _check_size(content)
@@ -78,20 +78,19 @@ class Specs:
         return specs
 
     def read(self, project: str, relative: str) -> dict:
-        path, _ = self.path(project, relative)
-        return self._snapshot(path)
+        return self._snapshot(self.path(project, relative))
 
     def save(self, project, relative, room_id, actor, token, generation, base_version, text):
         # All cooperating writers and membership changes share this lock.
         with self.store.lock:
-            path, name = self.path(project, relative)
-            lease = self.store.get_lease(project, name, room_id, actor, token)
+            path = self.path(project, relative)
+            lease = self.store.get_lease(project, path.name, room_id, actor, token)
             if lease["generation"] != generation or self._snapshot(path)["version"] != base_version:
                 raise RoomsError("STALE_VERSION", "spec changed since it was opened")
             encoded = text.encode("utf-8")
             _check_size(encoded)
             self._replace(path, encoded)
-            return self.read(project, name)
+            return self.read(project, path.name)
 
     @staticmethod
     def _replace(path: Path, content: bytes) -> None:
@@ -104,5 +103,4 @@ class Specs:
                 os.fsync(stream.fileno())
             os.replace(temporary, path)
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            Path(temporary).unlink(missing_ok=True)

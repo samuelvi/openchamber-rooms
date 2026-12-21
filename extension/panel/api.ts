@@ -5,6 +5,7 @@ const PROTOCOL_VERSION = 1;
 const SDK_BODY_LIMIT_CHARS = 64_000;
 
 export const host = connectHost();
+export const utf8 = new TextEncoder();
 export const element = <T extends HTMLElement = HTMLElement>(id: string) => {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing Rooms element: ${id}`);
@@ -71,17 +72,21 @@ type Results = {
   & Record<`specs.${"acquire" | "renew"}`, Lease>
   & Record<"forms.reply" | "requests.reply", { resolved: boolean }>;
 
-export class RoomsError extends Error {
+class RoomsError extends Error {
   constructor(message: string, readonly code: string) {
     super(message);
   }
+}
+
+export function hasErrorCode(error: unknown, ...codes: string[]) {
+  return error instanceof RoomsError && codes.includes(error.code);
 }
 
 export async function call<K extends keyof Results>(
   op: K, input: Record<string, unknown> = {},
 ): Promise<Results[K]> {
   const json = JSON.stringify({ v: PROTOCOL_VERSION, requestId: crypto.randomUUID(), op, input });
-  const payload = json.length <= SDK_BODY_LIMIT_CHARS ? { body: json } : { bytes: new TextEncoder().encode(json) };
+  const payload = json.length <= SDK_BODY_LIMIT_CHARS ? { body: json } : { bytes: utf8.encode(json) };
   const result = await host.serviceRequest({ method: "POST", path: "/rooms", ...payload });
   const body = JSON.parse(result.body);
   if (body?.ok !== true) {

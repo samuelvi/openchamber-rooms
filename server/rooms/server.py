@@ -5,7 +5,7 @@ from .config import Config
 from .errors import RoomsError
 from .opencode import OpenCode, conversation
 from .specs import Specs
-from .storage import Store
+from .storage import ACCEPTED, CANCELLED, UNCERTAIN, Store
 
 PROTOCOL_VERSION = 1
 MAX_FIELD_CHARS = 256
@@ -106,44 +106,36 @@ class RoomsServer:
         room_id, session_id = room["id"], room["sessionId"]
         if op == "chat.history":
             messages = conversation(self.opencode.messages(session_id))
-            with self.store.lock:
-                return {
-                    "room": self.store.require_active(room_id, actor),
-                    "messages": messages,
-                    "submissions": self.store.submissions(room_id, actor),
-                }
+            # Membership may have changed while waiting for OpenCode.
+            room, submissions = self.store.room_and_submissions(room_id, actor)
+            return {"room": room, "messages": messages, "submissions": submissions}
 
         nonce = required(data, "nonce")
         if op == "chat.cancel":
-            return self.store.transition(room_id, actor, nonce, "cancelled")
+            return self.store.transition(room_id, actor, nonce, CANCELLED)
         if op == "chat.confirm":
             submission = self.store.submission_by_nonce(room_id, actor, nonce)
             if submission["actor"] != actor:
                 raise RoomsError("FORBIDDEN", "only the author can confirm")
-            if submission["state"] != "uncertain":
+            if submission["state"] != UNCERTAIN:
                 return submission
             if not self.opencode.reconcile(session_id, submission["message_id"]):
                 raise RoomsError("INVALID", "delivery remains uncertain; no automatic resend")
-            return self.store.transition(room_id, actor, nonce, "accepted")
+            return self.store.transition(room_id, actor, nonce, ACCEPTED)
         if op == "chat.send":
             return self._send(room_id, session_id, actor, nonce, text_field(data))
         raise RoomsError("INVALID", "unknown chat operation")
 
     def _send(self, room_id: str, session_id: str, actor: str, nonce: str, text: str) -> dict:
-        # Claim the nonce under the lock, then let other clients proceed during the upstream call.
-        with self.store.lock:
-            submission = self.store.submission(room_id, actor, nonce, text)
-            if submission["state"] == "cancelled":
-                raise RoomsError("INVALID", "submission was cancelled")
-            if submission["state"] != "pending":
-                return submission
-            self.store.transition(room_id, actor, nonce, "dispatching")
+        submission, claimed = self.store.claim_submission(room_id, actor, nonce, text)
+        if not claimed:
+            return submission
         try:
             self.opencode.prompt(session_id, submission["message_id"], f"[{actor}] {submission['text']}")
         except Exception:
-            self.store.finish_dispatch(room_id, nonce, "uncertain")
+            self.store.finish_dispatch(room_id, nonce, UNCERTAIN)
             raise
-        self.store.finish_dispatch(room_id, nonce, "accepted")
+        self.store.finish_dispatch(room_id, nonce, ACCEPTED)
         return self.store.submission_by_nonce(room_id, actor, nonce)
 
     def _agent_request(self, op: str, room: dict, actor: str, data: dict):
@@ -170,22 +162,19 @@ class RoomsServer:
         project, room_id = room["projectId"], room["id"]
         if project != required(data, "projectId"):
             raise RoomsError("FORBIDDEN", "project is not part of this room")
-        if op == "specs.list":
-            specs = self.specs.list(project)
+        if op in {"specs.list", "specs.read"}:
+            result = (self.specs.list(project) if op == "specs.list"
+                      else self.specs.read(project, required(data, "path")))
             self.store.require_active(room_id, actor)
-            return specs
+            return result
         path = required(data, "path")
-        if op == "specs.read":
-            spec = self.specs.read(project, path)
-            self.store.require_active(room_id, actor)
-            return spec
         if op == "specs.save":
             generation = data.get("generation")
             if type(generation) is not int:
                 raise RoomsError("INVALID", "generation must be an integer")
             return self.specs.save(project, path, room_id, actor, required(data, "token"),
                                    generation, required(data, "baseVersion"), text_field(data))
-        _, name = self.specs.path(project, path)
+        name = self.specs.path(project, path).name
         if op == "specs.acquire":
             return self.store.acquire_lease(project, name, room_id, actor)
         token = required(data, "token")

@@ -8,9 +8,8 @@ import threading
 
 from .errors import RoomsError, error_payload
 from .identity import peer_identity
+from .limits import MAX_FRAME, MIB
 
-MAX_FRAME_MIB = 2
-MAX_FRAME = MAX_FRAME_MIB * 1024 * 1024
 MAX_CONNECTIONS = 32
 CONNECTION_TIMEOUT_SECONDS = 15
 PROBE_TIMEOUT_SECONDS = 1
@@ -32,7 +31,7 @@ def reply(line: bytes, actor: str, dispatch) -> bytes:
         result = dispatch(actor, request)
         frame = encode({"ok": True, "data": result})
         if len(frame) > MAX_FRAME:
-            raise RoomsError("INVALID", f"response exceeds {MAX_FRAME_MIB} MiB")
+            raise RoomsError("INVALID", f"response exceeds {MAX_FRAME // MIB} MiB")
         return frame
     except RoomsError as error:
         return encode(error_payload(error))

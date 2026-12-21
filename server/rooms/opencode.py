@@ -6,10 +6,9 @@ import urllib.error
 import urllib.request
 
 from .errors import RoomsError
+from .limits import MAX_CHAT_BYTES, MAX_MESSAGE_BYTES, MAX_UPSTREAM_BYTES
 
-MAX_UPSTREAM_BYTES = 16 * 1024 * 1024
-MAX_CHAT_BYTES = 1024 * 1024
-MAX_MESSAGE_BYTES = 128 * 1024
+REQUEST_TIMEOUT_SECONDS = 10
 HISTORY_LIMIT = 100
 HTTP_ERROR_CODES = {400: "INVALID", 404: "NOT_FOUND", 409: "ALREADY_RESOLVED"}
 
@@ -41,7 +40,7 @@ def conversation(messages: list[dict]) -> list[dict]:
 
 
 class OpenCode:
-    def __init__(self, base_url: str, password: str, timeout: float = 10):
+    def __init__(self, base_url: str, password: str, timeout: float = REQUEST_TIMEOUT_SECONDS):
         password = password.strip()
         if not password:
             raise ValueError("OpenCode password is required")

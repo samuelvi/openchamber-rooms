@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+DEFAULT_SPEC_SUFFIX = ".md"
+
 
 @dataclass(frozen=True)
 class Config:
@@ -16,7 +18,7 @@ class Config:
     owner: str
     members: tuple[str, ...]
     projects: dict[str, Path]
-    specs_suffix: str = ".md"
+    specs_suffix: str = DEFAULT_SPEC_SUFFIX
 
 
 def load_config(path: Path) -> Config:
@@ -30,7 +32,7 @@ def load_config(path: Path) -> Config:
         target = path.parent / Path(value).expanduser()
         return target.parent.resolve() / target.name
 
-    valid_structure = isinstance(raw, dict) and isinstance(raw.get("projects", {}), dict)
+    valid_structure = isinstance(raw, dict) and isinstance(projects := raw.get("projects", {}), dict)
     if not valid_structure:
         raise ValueError("configuration and projects must be objects")
     members = raw.get("members", [])
@@ -43,8 +45,8 @@ def load_config(path: Path) -> Config:
         opencode_password_file=local(raw["opencode_password_file"]),
         owner=str(raw["owner"]),
         members=tuple(members),
-        projects={key: local(value).resolve() for key, value in raw.get("projects", {}).items()},
-        specs_suffix=str(raw.get("specs_suffix", ".md")),
+        projects={key: local(value).resolve() for key, value in projects.items()},
+        specs_suffix=str(raw.get("specs_suffix", DEFAULT_SPEC_SUFFIX)),
     )
 
 
@@ -60,10 +62,12 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
         problems.append("socket and database must use different paths")
     if config.socket_path.is_symlink() or (config.socket_path.exists() and not config.socket_path.is_socket()):
         problems.append("socket path is occupied by a non-socket or symbolic link")
-    names = (config.owner,) + config.members
-    for name in names:
+    owner_uid = None
+    for name in (config.owner, *config.members):
         try:
-            pwd.getpwnam(name)
+            account = pwd.getpwnam(name)
+            if name == config.owner:
+                owner_uid = account.pw_uid
         except KeyError:
             problems.append(f"configured system user does not exist: {name}")
     if not config.projects:
@@ -80,11 +84,6 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
         problems.append("OpenCode password file must not be group/world readable")
     elif not password.read_text(encoding="utf-8").strip():
         problems.append("OpenCode password file is empty")
-    if for_serve:
-        try:
-            owner_uid = pwd.getpwnam(config.owner).pw_uid
-        except KeyError:
-            owner_uid = -1
-        if os.geteuid() != owner_uid:
-            problems.append(f"server must run as configured owner: {config.owner}")
+    if for_serve and os.geteuid() != owner_uid:
+        problems.append(f"server must run as configured owner: {config.owner}")
     return problems

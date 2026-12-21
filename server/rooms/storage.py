@@ -7,14 +7,20 @@ from functools import wraps
 from pathlib import Path
 
 from .errors import RoomsError
+from .limits import KIB, MAX_PROMPT_BYTES
 
-MAX_PROMPT_BYTES = 16 * 1024
 RECENT_SUBMISSION_LIMIT = 25
 LEASE_TTL_SECONDS = 90
+
+PENDING = "pending"
+DISPATCHING = "dispatching"
+ACCEPTED = "accepted"
+UNCERTAIN = "uncertain"
+CANCELLED = "cancelled"
 SUBMISSION_TRANSITIONS = {
-    "pending": ("dispatching", "cancelled"),
-    "dispatching": ("accepted", "uncertain"),
-    "uncertain": ("accepted",),
+    PENDING: (DISPATCHING, CANCELLED),
+    DISPATCHING: (ACCEPTED, UNCERTAIN),
+    UNCERTAIN: (ACCEPTED,),
 }
 
 VISIBLE_ROOMS = """
@@ -67,8 +73,7 @@ def locked(method):
 
 class Store:
     def __init__(self, path: Path):
-        self.path = path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         self.process_lock = path.with_suffix(path.suffix + ".lock").open("a")
         try:
             fcntl.flock(self.process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -80,7 +85,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         # A previous process may have stopped after upstream acceptance.
-        self.db.execute("UPDATE submissions SET state='uncertain' WHERE state='dispatching'")
+        self.db.execute("UPDATE submissions SET state=? WHERE state=?", (UNCERTAIN, DISPATCHING))
         self.db.commit()
 
     def _audit(self, actor: str, action: str, target: str, result: str = "ok"):
@@ -220,7 +225,7 @@ class Store:
     def submission(self, room_id: str, actor: str, nonce: str, text: str) -> dict:
         self.require_active(room_id, actor)
         if not text.strip() or len(text.encode()) > MAX_PROMPT_BYTES:
-            raise RoomsError("INVALID", f"message must be non-empty and <= {MAX_PROMPT_BYTES // 1024} KiB")
+            raise RoomsError("INVALID", f"message must be non-empty and <= {MAX_PROMPT_BYTES // KIB} KiB")
         with self.db:
             current = self._find_submission(room_id, nonce)
             if current:
@@ -233,48 +238,59 @@ class Store:
             now = time.time()
             self.db.execute(
                 "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?)",
-                (room_id, nonce, actor, message_id, text, "pending", now, now),
+                (room_id, nonce, actor, message_id, text, PENDING, now, now),
             )
             self._audit(actor, "chat.send", room_id)
         return self._require_submission(room_id, nonce)
 
     @locked
-    def submissions(self, room_id: str, actor: str) -> list[dict]:
-        self.require_active(room_id, actor)
+    def room_and_submissions(self, room_id: str, actor: str) -> tuple[dict, list[dict]]:
+        room = self.require_active(room_id, actor)
         rows = self.db.execute(
             "SELECT * FROM submissions WHERE room_id=? AND actor=? ORDER BY created_at DESC LIMIT ?",
             (room_id, actor, RECENT_SUBMISSION_LIMIT),
         ).fetchall()
-        return [dict(row) for row in reversed(rows)]
+        return room, [dict(row) for row in reversed(rows)]
+
+    @locked
+    def claim_submission(self, room_id: str, actor: str, nonce: str, text: str) -> tuple[dict, bool]:
+        """Only the caller that moves a pending submission to dispatching may send it."""
+        row = self.submission(room_id, actor, nonce, text)
+        if row["state"] == CANCELLED:
+            raise RoomsError("INVALID", "submission was cancelled")
+        if row["state"] != PENDING:
+            return row, False
+        return self._transition(row, DISPATCHING), True
 
     @locked
     def transition(self, room_id: str, actor: str, nonce: str, state: str) -> dict:
         room = self.require_active(room_id, actor)
+        row = self._require_submission(room_id, nonce)
+        if row["actor"] != actor and not (room["role"] == "owner" and state == CANCELLED):
+            raise RoomsError("FORBIDDEN", "only the author can confirm this submission")
+        return self._transition(row, state)
+
+    def _transition(self, row: dict, state: str) -> dict:
+        if state == row["state"]:
+            return row
+        if state not in SUBMISSION_TRANSITIONS.get(row["state"], ()):
+            raise RoomsError("INVALID", "invalid submission transition")
+        now = time.time()
         with self.db:
-            row = self._require_submission(room_id, nonce)
-            if row["actor"] != actor and not (
-                room["role"] == "owner" and state == "cancelled"
-            ):
-                raise RoomsError("FORBIDDEN", "only the author can confirm this submission")
-            if state == row["state"]:
-                return row
-            if state not in SUBMISSION_TRANSITIONS.get(row["state"], ()):
-                raise RoomsError("INVALID", "invalid submission transition")
-            now = time.time()
             self.db.execute(
                 "UPDATE submissions SET state=?, updated_at=? WHERE room_id=? AND nonce=?",
-                (state, now, room_id, nonce),
+                (state, now, row["room_id"], row["nonce"]),
             )
         return {**row, "state": state, "updated_at": now}
 
     def finish_dispatch(self, room_id, nonce, state):
         """Record an already-started upstream call, even if access was revoked meanwhile."""
-        if state not in SUBMISSION_TRANSITIONS["dispatching"]:
+        if state not in SUBMISSION_TRANSITIONS[DISPATCHING]:
             raise ValueError("invalid dispatch result")
         with self.lock, self.db:
             self.db.execute(
-                "UPDATE submissions SET state=?, updated_at=? WHERE room_id=? AND nonce=? AND state='dispatching'",
-                (state, time.time(), room_id, nonce),
+                "UPDATE submissions SET state=?, updated_at=? WHERE room_id=? AND nonce=? AND state=?",
+                (state, time.time(), room_id, nonce, DISPATCHING),
             )
 
     @locked

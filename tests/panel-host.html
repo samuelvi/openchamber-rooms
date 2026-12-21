@@ -14,6 +14,8 @@ const rooms = [];
 const sent = [];
 let delayed;
 let saved;
+let released;
+let submissions = [];
 let replyForm;
 let permissionReply;
 let offline = false;
@@ -37,8 +39,12 @@ function service({op, input}) {
       rooms.push({id: `room_${input.sessionId}`, sessionId: input.sessionId, projectId: input.projectId,
                   state: "active", role: "owner", members: [{username: "room1", role: "owner"}]});
       return rooms.at(-1);
-    case "chat.history": return {room, submissions: [], messages: [{role: "user", text: room.sessionId}]};
+    case "chat.history": return {room, submissions, messages: [{role: "user", text: room.sessionId}]};
     case "chat.send": sent.push(input); return {state: "accepted"};
+    case "chat.confirm":
+      assert(input.roomId === "room_ses_a" && input.nonce === "pending", "wrong submission confirmed");
+      submissions = [];
+      return {state: "accepted"};
     case "requests.list": return permissionReply ? [] : [{id: "perm_a", action: "read", resources: ["one.md"]}];
     case "requests.reply": permissionReply = input; return {resolved: true};
     case "forms.list": return replyForm ? [] : [{
@@ -52,6 +58,7 @@ function service({op, input}) {
     case "specs.acquire": return {token: "lease", generation: 1};
     case "specs.read": return {text: "initial", version: "v1"};
     case "specs.save": saved = input; return {text: input.text, version: "v2"};
+    case "specs.release": released = input; return {released: true};
     default: return [];
   }
 }
@@ -122,8 +129,19 @@ async function run() {
   await waitFor(() => el("error").textContent === "offline", "disconnect");
   offline = false;
   el("save-spec").click();
-  await waitFor(() => saved, "save");
+  await waitFor(() => saved && el("spec-status").textContent === "Saved.", "save");
   assert(saved.text.length === 70000 && saved.baseVersion === "v1", "draft lost");
+  assert(saved.token === "lease" && saved.generation === 1, "wrong reservation");
+  el("release-spec").click();
+  await waitFor(() => released, "release");
+  assert(released.roomId === "room_ses_a" && released.projectId === "main" && released.path === "one.md" &&
+         released.token === "lease" && !("text" in released), "incorrect release");
+  submissions = [{actor: "room1", state: "uncertain", nonce: "pending", text: "Check delivery"}];
+  el("refresh").click();
+  await waitFor(() => !el("check-send").hidden && el("prompt").value === "Check delivery", "recover submission");
+  el("check-send").click();
+  await waitFor(() => el("check-send").hidden && !el("prompt").value, "confirm submission");
+  assert(sent.length === 1, "uncertain submission resent");
   document.body.dataset.test = "passed";
 }
 frame.src = "/panel/";
