@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .limits import MAX_FIELD_CHARS, valid_field
+
 DEFAULT_SPEC_SUFFIX = ".md"
 
 
@@ -114,6 +116,8 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
     if len(set(config.projects.values())) != len(config.projects):
         problems.append("project roots must be distinct for exclusive spec reservations")
     for project, root in config.projects.items():
+        if not valid_field(project):
+            problems.append(f"project IDs must be non-blank, at most {MAX_FIELD_CHARS} characters and free of NULs")
         directory = config.session_directories.get(project)
         if directory and (not directory.is_dir() or not root.is_relative_to(directory)):
             problems.append(f"specs must be inside the session directory: {project}")

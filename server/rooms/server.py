@@ -3,12 +3,12 @@ from pathlib import Path
 from . import transport
 from .config import Config
 from .errors import RoomsError
+from .limits import valid_field
 from .opencode import OpenCode, conversation
 from .specs import Specs
 from .storage import ACCEPTED, CANCELLED, UNCERTAIN, Store
 
 PROTOCOL_VERSION = 1
-MAX_FIELD_CHARS = 256
 MAX_ROOM_NAME = 100
 
 
@@ -30,7 +30,7 @@ def session_title(session: dict) -> str:
 
 def required(data: dict, key: str) -> str:
     value = data.get(key)
-    if not isinstance(value, str) or not value.strip() or len(value) > MAX_FIELD_CHARS or "\0" in value:
+    if not isinstance(value, str) or not valid_field(value):
         raise RoomsError("INVALID", f"invalid or missing {key}")
     return value
 

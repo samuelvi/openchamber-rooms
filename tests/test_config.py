@@ -52,6 +52,14 @@ class ConfigCheckTests(unittest.TestCase):
         with patch("rooms.config.platform.system", return_value="Darwin"):
             self.assertIn("SO_PEERCRED", check_config(self.config)[0])
 
+    def test_project_ids_must_be_usable_in_requests(self):
+        root = self.config.projects["main"]
+        for project in ("", "  ", "bad\0id", "x" * 257):
+            with self.subTest(project=project):
+                config = replace(self.config, projects={project: root})
+                self.assertTrue(any("project IDs" in problem for problem in check_config(config)))
+        self.assertEqual(check_config(replace(self.config, projects={"x" * 256: root})), [])
+
     def test_only_the_owner_can_serve(self):
         self.assertEqual(check_config(self.config, for_serve=True), [])
         with patch("rooms.config.os.geteuid", return_value=os.geteuid() + 1):
