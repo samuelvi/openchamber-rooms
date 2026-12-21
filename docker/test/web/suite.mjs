@@ -122,7 +122,7 @@ async function run() {
     await guest.locator("#members").filter({ hasText: "room1" }).waitFor();
     assert.ok(await guest.locator("#manage").isHidden());
     assert.ok(await guest.locator("#create").isHidden());
-    assert.equal(await guest.locator("#members .row, #members .toolbar").count(), 2);
+    assert.equal(await guest.locator("#members > div").count(), 2);
   };
   await invite();
   await shot("04-members");
