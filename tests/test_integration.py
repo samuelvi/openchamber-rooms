@@ -58,7 +58,9 @@ class ConsistencyTests(RoomsTestCase):
 
     def test_cancel_before_dispatch_and_revoke_during_dispatch(self):
         room = self.share_room()
-        self.server.store.submission(room["id"], "room1", "cancel", "hello")
+        store = self.server.store
+        with store.lock, store.db:
+            store._prepare_submission(room["id"], "room1", "cancel", "hello")
         self.call("room1", "chat.cancel", roomId=room["id"], nonce="cancel")
         with self.assertRaises(RoomsError):
             self.call("room1", "chat.send", roomId=room["id"], nonce="cancel", text="hello")
@@ -107,6 +109,21 @@ class ConsistencyTests(RoomsTestCase):
         self.server.opencode.sessions["ses_a"]["location"] = {"directory": "/unrelated"}
         with self.assertRaises(RoomsError):
             self.share_room()
+
+    def test_interrupted_claim_leaves_no_unsent_submission(self):
+        room = self.share_room()
+        args = {"roomId": room["id"], "nonce": "interrupted"}
+        store = self.server.store
+        with patch.object(store, "_transition", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.call("room1", "chat.send", **args, text="hello")
+        self.assertFalse(self.server.opencode.prompts)
+        with self.assertRaises(RoomsError) as error:
+            self.call("room1", "chat.confirm", **args)
+        self.assertEqual(error.exception.code, "NOT_FOUND")
+        result = self.call("room1", "chat.send", **args, text="hello")
+        self.assertEqual(result["state"], "accepted")
+        self.assertEqual(len(self.server.opencode.prompts), 1)
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM audit WHERE action='chat.send'").fetchone()[0], 1)
 
     def test_restart_marks_inflight_delivery_uncertain(self):
         room = self.share_room()

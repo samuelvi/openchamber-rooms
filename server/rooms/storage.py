@@ -221,26 +221,24 @@ class Store:
             raise RoomsError("NOT_FOUND", "submission not found")
         return submission
 
-    @locked
-    def submission(self, room_id: str, actor: str, nonce: str, text: str) -> dict:
+    def _prepare_submission(self, room_id: str, actor: str, nonce: str, text: str) -> dict:
         self.require_active(room_id, actor)
         if not text.strip() or len(text.encode()) > MAX_PROMPT_BYTES:
             raise RoomsError("INVALID", f"message must be non-empty and <= {MAX_PROMPT_BYTES // KIB} KiB")
-        with self.db:
-            current = self._find_submission(room_id, nonce)
-            if current:
-                if current["actor"] != actor:
-                    raise RoomsError("FORBIDDEN", "nonce belongs to another author")
-                if current["text"] != text:
-                    raise RoomsError("INVALID", "nonce already used with different text")
-                return current
-            message_id = "msg_" + uuid.uuid4().hex
-            now = time.time()
-            self.db.execute(
-                "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?)",
-                (room_id, nonce, actor, message_id, text, PENDING, now, now),
-            )
-            self._audit(actor, "chat.send", room_id)
+        current = self._find_submission(room_id, nonce)
+        if current:
+            if current["actor"] != actor:
+                raise RoomsError("FORBIDDEN", "nonce belongs to another author")
+            if current["text"] != text:
+                raise RoomsError("INVALID", "nonce already used with different text")
+            return current
+        message_id = "msg_" + uuid.uuid4().hex
+        now = time.time()
+        self.db.execute(
+            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?)",
+            (room_id, nonce, actor, message_id, text, PENDING, now, now),
+        )
+        self._audit(actor, "chat.send", room_id)
         return self._require_submission(room_id, nonce)
 
     @locked
@@ -252,23 +250,24 @@ class Store:
         ).fetchall()
         return room, [dict(row) for row in reversed(rows)]
 
-    @locked
     def claim_submission(self, room_id: str, actor: str, nonce: str, text: str) -> tuple[dict, bool]:
         """Only the caller that moves a pending submission to dispatching may send it."""
-        row = self.submission(room_id, actor, nonce, text)
-        if row["state"] == CANCELLED:
-            raise RoomsError("INVALID", "submission was cancelled")
-        if row["state"] != PENDING:
-            return row, False
-        return self._transition(row, DISPATCHING), True
+        # A crash before dispatch must not leave a pending nonce with no sender.
+        with self.lock, self.db:
+            row = self._prepare_submission(room_id, actor, nonce, text)
+            if row["state"] == CANCELLED:
+                raise RoomsError("INVALID", "submission was cancelled")
+            if row["state"] != PENDING:
+                return row, False
+            return self._transition(row, DISPATCHING), True
 
-    @locked
     def transition(self, room_id: str, actor: str, nonce: str, state: str) -> dict:
-        room = self.require_active(room_id, actor)
-        row = self._require_submission(room_id, nonce)
-        if row["actor"] != actor and not (room["role"] == "owner" and state == CANCELLED):
-            raise RoomsError("FORBIDDEN", "only the author can confirm this submission")
-        return self._transition(row, state)
+        with self.lock, self.db:
+            room = self.require_active(room_id, actor)
+            row = self._require_submission(room_id, nonce)
+            if row["actor"] != actor and not (room["role"] == "owner" and state == CANCELLED):
+                raise RoomsError("FORBIDDEN", "only the author can confirm this submission")
+            return self._transition(row, state)
 
     def _transition(self, row: dict, state: str) -> dict:
         if state == row["state"]:
@@ -276,11 +275,10 @@ class Store:
         if state not in SUBMISSION_TRANSITIONS.get(row["state"], ()):
             raise RoomsError("INVALID", "invalid submission transition")
         now = time.time()
-        with self.db:
-            self.db.execute(
-                "UPDATE submissions SET state=?, updated_at=? WHERE room_id=? AND nonce=?",
-                (state, now, row["room_id"], row["nonce"]),
-            )
+        self.db.execute(
+            "UPDATE submissions SET state=?, updated_at=? WHERE room_id=? AND nonce=?",
+            (state, now, row["room_id"], row["nonce"]),
+        )
         return {**row, "state": state, "updated_at": now}
 
     def finish_dispatch(self, room_id, nonce, state):

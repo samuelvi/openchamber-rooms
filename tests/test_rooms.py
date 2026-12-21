@@ -101,7 +101,8 @@ class RoomsTests(RoomsTestCase):
     def test_submission_permissions_and_terminal_states(self):
         room = self.share_room("user1", "user2")
         store = self.server.store
-        store.submission(room["id"], "user1", "n", "hello")
+        with store.lock, store.db:
+            store._prepare_submission(room["id"], "user1", "n", "hello")
         with self.assertRaises(RoomsError) as error:
             self.call("user2", "chat.cancel", roomId=room["id"], nonce="n")
         self.assertEqual(error.exception.code, "FORBIDDEN")
