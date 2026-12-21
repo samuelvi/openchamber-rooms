@@ -18,7 +18,6 @@
 !docker/test/docker-compose.yml
 !docker/scripts/
 !docker/scripts/*.sh
-!extension/
 !extension/package.json
 !extension/package-lock.json
 !extension/tsconfig.json

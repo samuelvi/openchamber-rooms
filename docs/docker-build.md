@@ -17,8 +17,9 @@ archive contents and checksums, and exports:
 - `dist/rooms-server.tar.gz`
 - `dist/SHA256SUMS`
 
-The image includes Python 3.12, Node 22, Bun 1.3.14, TypeScript 5.9.3 and `@openchamber/sdk` 2.11.0. `npm ci` installs
-the locked dependencies during image creation. The build runs strict TypeScript checks before bundling. Python and Node
+The image includes Python 3.12, Node 22 and Bun 1.3.14. During image creation, `npm ci` installs TypeScript and
+`@openchamber/sdk` from the [lockfile](../extension/package-lock.json). The Docker build context keeps local
+`extension/node_modules` out of the image. The build runs strict TypeScript checks before bundling. Python and Node
 image tags track their release lines; the image is not a byte-for-byte reproducible toolchain.
 
 `docker-lint` builds a separate stage with the tools in `requirements-lint.txt` and runs
