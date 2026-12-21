@@ -1,0 +1,51 @@
+---
+name: Release
+
+"on":
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: make docker-lint
+      - run: make docker-test
+      - name: Build packages for the tag
+        env:
+          ROOMS_OUTPUT_DIR: ${{ runner.temp }}/rooms-release
+        run: ROOMS_RELEASE_VERSION="${GITHUB_REF_NAME#v}" make docker-build
+      - name: Test the compiled panel
+        run: python3 -m unittest tests.test_panel -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rooms-release
+          path: ${{ runner.temp }}/rooms-release/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rooms-release
+      - run: sha256sum --strict --check SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes \
+            --title "OpenChamber Rooms $GITHUB_REF_NAME" \
+            rooms-server.tar.gz rooms-web.zip SHA256SUMS

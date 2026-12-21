@@ -21,6 +21,19 @@ connection; separate browser logins running under one Linux account do not count
 A room also references a configured project whose Markdown specs can be opened and edited in the panel. Editing uses
 cooperative reservations and version checks. External editors and agent writes do not participate in this locking.
 
+## Releases
+
+Download the three files from the same [GitHub release](https://github.com/samuelvi/openchamber-rooms/releases).
+The web extension is `rooms-web.zip`. The server and `roomsctl` are in `rooms-server.tar.gz`.
+Verify both archives in the download directory before installing them.
+
+```bash
+sha256sum --check SHA256SUMS
+```
+
+Pushing a new version tag such as `v0.1.0` triggers the [release workflow](.github/workflows/release.yml).
+GitHub Actions tests the tagged code, builds the packages and publishes them with generated release notes.
+
 ## Local development
 
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
@@ -37,7 +50,8 @@ python3 scripts/build.py
 python3 -m unittest discover -s tests -v
 ```
 
-`dist/rooms-web.zip` contains the web extension. `dist/rooms-server.tar.gz` contains the server and `roomsctl`.
+Both build commands write packages to a fresh temporary directory and print its location.
+Set `ROOMS_OUTPUT_DIR` to choose a destination.
 
 ### Static analysis
 

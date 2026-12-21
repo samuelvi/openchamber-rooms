@@ -8,5 +8,8 @@ services:
         LOCAL_UID: "${LOCAL_UID}"
     user: "${LOCAL_UID}:${LOCAL_GID}"
     network_mode: none
+    environment:
+      - ROOMS_RELEASE_VERSION
     volumes:
-      - "${ROOMS_ROOT}:/output"
+      - "${ROOMS_ROOT}/extension/panel:/output/panel"
+      - "${ROOMS_OUTPUT_DIR}:/output/packages"
