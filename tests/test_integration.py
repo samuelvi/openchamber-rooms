@@ -106,7 +106,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(error.exception.code, "BUSY")
 
     def test_project_must_belong_to_session_directory(self):
-        self.server.opencode.sessions["ses_a"]["location"] = {"directory": "/unrelated"}
+        self.server.opencode.by_id["ses_a"]["location"] = {"directory": "/unrelated"}
         with self.assertRaises(RoomsError):
             self.share_room()
 

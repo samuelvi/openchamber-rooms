@@ -12,13 +12,17 @@ from rooms.server import RoomsServer
 
 class FakeOpenCode:
     def __init__(self):
-        self.sessions: dict[str, dict[str, object]] = {"ses_a": {"id": "ses_a", "title": "Synthetic"}}
+        self.by_id: dict[str, dict[str, object]] = {"ses_a": {"id": "ses_a", "title": "Synthetic"}}
         self.prompts = []
 
     def session(self, session_id):
-        if session_id not in self.sessions:
+        if session_id not in self.by_id:
             raise RoomsError("NOT_FOUND", "session not found")
-        return self.sessions[session_id]
+        return self.by_id[session_id]
+
+    def sessions(self, directory):
+        # Include unrelated sessions so the Rooms filter is exercised independently.
+        return self.by_id.values()
 
     def messages(self, session_id):
         self.session(session_id)
@@ -44,7 +48,7 @@ class RoomsTestCase(unittest.TestCase):
             projects={"main": root},
         )
         self.server = RoomsServer(config, FakeOpenCode())
-        self.server.opencode.sessions["ses_a"]["location"] = {"directory": str(root)}
+        self.server.opencode.by_id["ses_a"]["location"] = {"directory": str(root)}
 
     def tearDown(self):
         self.server.store.db.close()

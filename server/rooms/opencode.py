@@ -12,6 +12,8 @@ from .limits import MAX_CHAT_BYTES, MAX_MESSAGE_BYTES, MAX_UPSTREAM_BYTES
 
 REQUEST_TIMEOUT_SECONDS = 10
 HISTORY_LIMIT = 100
+SESSION_PAGE_SIZE = 50
+MAX_SESSION_PAGES = 5
 HTTP_ERROR_CODES = {400: "INVALID", 404: "NOT_FOUND", 409: "ALREADY_RESOLVED"}
 
 
@@ -120,9 +122,9 @@ class OpenCode:
 
     def sessions(self, directory: str):
         query = urlencode({"directory": directory, "archived": "false", "parentID": "null",
-                           "order": "desc", "limit": 50})
+                           "order": "desc", "limit": SESSION_PAGE_SIZE})
         # A cursor carries the original filters; never accept one from the browser.
-        for _ in range(5):
+        for _ in range(MAX_SESSION_PAGES):
             page = self.request("GET", f"/api/session?{query}")
             yield from self.data(page)
             cursor = (page.get("cursor") or {}).get("next")

@@ -27,7 +27,7 @@ class PeerIdentityTests(unittest.TestCase):
             config = Config(path, root / "rooms.db", "http://localhost", root / "opencode.password", "root",
                             ("daemon", "nobody"), {"main": root})
             upstream = FakeOpenCode()
-            upstream.sessions["ses_a"]["location"] = {"directory": folder}
+            upstream.by_id["ses_a"]["location"] = {"directory": folder}
             server = RoomsServer(config, upstream)
             self.addCleanup(server.store.process_lock.close)
             self.addCleanup(server.store.db.close)

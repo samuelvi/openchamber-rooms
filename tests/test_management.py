@@ -87,16 +87,15 @@ class ManagementTests(RoomsTestCase):
         root = self.server.config.projects["main"].resolve()
         self.server.config.session_directories["main"] = root
         adapter = self.server.opencode
-        session = adapter.sessions["ses_a"]
+        session = adapter.by_id["ses_a"]
         invalid: list[dict] = [{"location": {"directory": str(root.parent)}}, {"time": {"archived": 1}},
                    {"parentID": "ses_parent"}, {"location": {"directory": str(root), "workspaceID": "w"}}]
         for extra in invalid:
-            candidate = {**session, **extra, "id": "ses_b"}
-            with patch.object(adapter, "sessions", return_value=[session, candidate]) as listing:
+            adapter.by_id["ses_b"] = {**session, **extra, "id": "ses_b"}
+            with patch.object(adapter, "sessions", wraps=adapter.sessions) as listing:
                 self.assertEqual(self.call("room1", "sessions.list", projectId="main", directory="/"),
                                  [{"id": "ses_a", "title": "Synthetic"}])
                 listing.assert_called_once_with(str(root))
-            adapter.sessions["ses_b"] = candidate
             with self.assertRaises(RoomsError):
                 self.call("room1", "rooms.share", sessionId="ses_b", projectId="main")
 

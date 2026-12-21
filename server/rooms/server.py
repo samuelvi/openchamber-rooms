@@ -15,7 +15,7 @@ MAX_ROOM_NAME = 100
 def room_name(data: dict) -> str:
     name = required(data, "name").strip()
     if len(name) > MAX_ROOM_NAME or not name.isprintable():
-        raise RoomsError("INVALID", "Room names must contain 1–100 printable characters.")
+        raise RoomsError("INVALID", f"Room names must contain 1–{MAX_ROOM_NAME} printable characters.")
     return name
 
 
@@ -101,6 +101,25 @@ class RoomsServer:
                 and (expected is None or root == expected)
                 and self.specs.root(project).is_relative_to(root))
 
+    def _list_sessions(self, project: str) -> list[dict]:
+        directory = self.config.session_directories.get(project)
+        if not directory:
+            raise RoomsError("INVALID", "Configure the project directory or use Share in Rooms on a chat.")
+        return [
+            {"id": item["id"], "title": session_title(item)}
+            for item in self.opencode.sessions(str(directory))
+            if isinstance(item.get("id"), str) and self._eligible(project, item)
+        ]
+
+    def _share(self, project: str, data: dict) -> dict:
+        session_id = required(data, "sessionId")
+        session = self.opencode.session(session_id)
+        if not self._eligible(project, session):
+            raise RoomsError("FORBIDDEN", "Choose an active top-level chat in this project.")
+        title = session_title(session)
+        name = room_name(data) if "name" in data else title
+        return self.store.create_room(project, session_id, self.config.owner, name, title)
+
     def _manage(self, op: str, data: dict):
         owner = self.config.owner
         if op == "projects.list":
@@ -109,20 +128,7 @@ class RoomsServer:
             project = required(data, "projectId")
             if project not in self.config.projects:
                 raise RoomsError("NOT_FOUND", "project not found")
-            if op == "sessions.list":
-                directory = self.config.session_directories.get(project)
-                if not directory:
-                    raise RoomsError("INVALID", "Configure the project directory or use Share in Rooms on a chat.")
-                return [{"id": item["id"], "title": session_title(item)}
-                        for item in self.opencode.sessions(str(directory))
-                        if isinstance(item.get("id"), str) and self._eligible(project, item)]
-            session_id = required(data, "sessionId")
-            session = self.opencode.session(session_id)
-            if not self._eligible(project, session):
-                raise RoomsError("FORBIDDEN", "Choose an active top-level chat in this project.")
-            title = session_title(session)
-            name = room_name(data) if "name" in data else title
-            return self.store.create_room(project, session_id, owner, name, title)
+            return self._list_sessions(project) if op == "sessions.list" else self._share(project, data)
 
         room_id = required(data, "roomId")
         if op == "rooms.update":
