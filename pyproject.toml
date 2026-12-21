@@ -10,3 +10,30 @@ roomsctl = "rooms.cli:main"
 [tool.setuptools]
 package-dir = {"" = "server"}
 packages = ["rooms"]
+
+[tool.ruff]
+# The local test suite also runs the server on Python 3.9.
+target-version = "py39"
+src = [".", "server"]
+
+[tool.ruff.lint]
+extend-select = ["B", "I"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "server"
+explicit_package_bases = true
+scripts_are_modules = true
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[tool.rumdl.MD013]
+line-length = 120
+reflow = true
+
+[tool.rumdl.code-block-tools]
+enabled = true
+on-missing-tool-binary = "fail"
+
+[tool.rumdl.code-block-tools.languages.shell]
+lint = ["shellcheck"]

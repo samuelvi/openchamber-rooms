@@ -5,30 +5,28 @@ import pwd
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
-import urllib.request
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from tests import test_rooms
+sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
+
 from rooms.errors import RoomsError
+from tests.test_rooms import RoomsTestCase
 
 
-class ConsistencyTests(unittest.TestCase):
-    setUp = test_rooms.RoomsTests.setUp
-    tearDown = test_rooms.RoomsTests.tearDown
-    call = test_rooms.RoomsTests.call
-
+class ConsistencyTests(RoomsTestCase):
     def test_expired_lease_and_revoked_save_are_rejected(self):
         room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
         self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
-        args = dict(roomId=room["id"], projectId="main", path="one.md")
+        args = {"roomId": room["id"], "projectId": "main", "path": "one.md"}
         lease = self.call("user1", "specs.acquire", **args)
-        with patch("rooms.storage.time.time", return_value=lease["expiresAt"] + 1):
-            with self.assertRaises(RoomsError):
-                self.call("user1", "specs.renew", **args, token=lease["token"])
+        with patch("rooms.storage.time.time", return_value=lease["expiresAt"] + 1), self.assertRaises(RoomsError):
+            self.call("user1", "specs.renew", **args, token=lease["token"])
         version = self.call("user1", "specs.read", **args)["version"]
         self.call("room1", "rooms.revoke", roomId=room["id"], username="user1")
         with self.assertRaises(RoomsError):
@@ -123,7 +121,7 @@ class ConsistencyTests(unittest.TestCase):
 
     def test_reconciliation_is_repeatable_and_never_resends(self):
         room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        args = dict(roomId=room["id"], nonce="nonce")
+        args = {"roomId": room["id"], "nonce": "nonce"}
         with patch.object(self.server.opencode, "prompt", side_effect=RoomsError("OFFLINE")) as send:
             with self.assertRaises(RoomsError):
                 self.call("room1", "chat.send", text="Hello", **args)
@@ -160,7 +158,7 @@ class ConsistencyTests(unittest.TestCase):
         (root / "link.md").symlink_to("one.md")
         (root / "binary.md").write_bytes(b"\xff")
         (root / "one.md").chmod(0o640)
-        args = dict(roomId=room["id"], projectId="main")
+        args = {"roomId": room["id"], "projectId": "main"}
         specs = self.call("room1", "specs.list", **args)
         self.assertEqual([spec["name"] for spec in specs], ["one.md"])
         for path in ["link.md", str(root / "one.md"), "other/../one.md"]:
@@ -173,7 +171,8 @@ class ConsistencyTests(unittest.TestCase):
 
     def test_invalid_inputs_never_reach_opencode(self):
         room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
-        for invalid in [None, [], False, {"roomId": room["id"], "text": {}, "nonce": "x"}]:
+        invalid_inputs: list[object] = [None, [], False, {"roomId": room["id"], "text": {}, "nonce": "x"}]
+        for invalid in invalid_inputs:
             with self.assertRaises(RoomsError) as error:
                 self.server.dispatch("room1", {"v": 1, "requestId": "x", "op": "chat.send", "input": invalid})
             self.assertEqual(error.exception.code, "INVALID")
@@ -235,7 +234,7 @@ class ConsistencyTests(unittest.TestCase):
     def test_lease_holder_and_concurrent_save(self):
         room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
         self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
-        args = dict(roomId=room["id"], projectId="main", path="./one.md")
+        args = {"roomId": room["id"], "projectId": "main", "path": "./one.md"}
         lease = self.call("room1", "specs.acquire", **args)
         with self.assertRaises(RoomsError):
             self.call("user1", "specs.acquire", **args)
@@ -261,17 +260,14 @@ class ConsistencyTests(unittest.TestCase):
         listener.bind(str(path))
         listener.listen()
         listener.settimeout(5)
-        failures = []
 
         def accept():
-            try:
-                connection, _ = listener.accept()
-                self.server._connection(connection)
-            except Exception as error:
-                failures.append(error)
+            connection, _ = listener.accept()
+            self.server._connection(connection)
 
-        worker = threading.Thread(target=accept)
-        worker.start()
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(pool.shutdown)
+        worker = pool.submit(accept)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -304,6 +300,5 @@ class ConsistencyTests(unittest.TestCase):
         finally:
             process.terminate()
             process.communicate(timeout=5)
-            worker.join(6)
             listener.close()
-        self.assertFalse(failures)
+        worker.result(timeout=6)

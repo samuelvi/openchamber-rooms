@@ -25,7 +25,7 @@ function callRooms(body) {
       if (error) reject(error); else resolve(value);
     }
     connection.setTimeout(15000);
-    connection.on("connect", () => connection.write(JSON.stringify(body) + "\n"));
+    connection.on("connect", () => connection.write(`${JSON.stringify(body)}\n`));
     connection.on("data", (chunk) => {
       const newline = chunk.indexOf(10);
       const part = newline < 0 ? chunk : chunk.subarray(0, newline);
@@ -71,7 +71,7 @@ const server = http.createServer((req, res) => {
     }
     try {
       response(res, 200, await callRooms(request));
-    } catch (error) {
+    } catch {
       response(res, 502, {ok: false, error: {code: "OFFLINE", message: "Rooms backend unavailable"}});
     }
   });

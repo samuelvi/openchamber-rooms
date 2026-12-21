@@ -14,6 +14,7 @@ const rooms = [];
 const sent = [];
 let delayed;
 let saved;
+let replyForm;
 let offline = false;
 function assert(ok, message) {
   if (!ok) throw new Error(message);
@@ -32,11 +33,18 @@ function service({op, input}) {
     case "projects.list": return [{id: "main"}];
     case "rooms.list": return rooms;
     case "rooms.share":
-      rooms.push({id: "room_" + input.sessionId, sessionId: input.sessionId, projectId: input.projectId,
+      rooms.push({id: `room_${input.sessionId}`, sessionId: input.sessionId, projectId: input.projectId,
                   state: "active", role: "owner", members: [{username: "room1", role: "owner"}]});
       return rooms.at(-1);
     case "chat.history": return {room, submissions: [], messages: [{role: "user", text: room.sessionId}]};
     case "chat.send": sent.push(input); return {state: "accepted"};
+    case "forms.list": return replyForm ? [] : [{
+      id: "form_a", title: "Configure", fields: [
+        {key: "enabled", type: "boolean"},
+        {key: "count", type: "integer", required: true, when: [{key: "enabled", op: "eq", value: true}]},
+      ],
+    }];
+    case "forms.reply": replyForm = input; return {resolved: true};
     case "specs.list": return [{name: "one.md"}];
     case "specs.acquire": return {token: "lease", generation: 1};
     case "specs.read": return {text: "initial", version: "v1"};
@@ -65,6 +73,15 @@ async function run() {
   await waitFor(() => !el("share").disabled, "initial share");
   el("share").click();
   await waitFor(() => el("messages").textContent.includes("ses_a"), "first room");
+  const form = el("requests").querySelector("form");
+  const [toggle, count] = form.querySelectorAll("input");
+  assert(count.disabled && count.parentElement.hidden, "inactive field visible");
+  toggle.click();
+  assert(count.required && !count.disabled && !count.parentElement.hidden, "conditional field unavailable");
+  count.value = "3";
+  form.querySelector("button").click();
+  await waitFor(() => replyForm, "form submission");
+  assert(replyForm.answer.enabled === true && replyForm.answer.count === 3, "incorrect form answers");
   post({type: "item", payload: {item: item("ses_b")}});
   await waitFor(() => !el("share").disabled, "second item");
   el("share").click();
@@ -97,3 +114,4 @@ frame.src = "/panel/";
 frame.onload = () => run().catch(error => document.querySelector("output").textContent = error.message);
 document.body.append(frame);
 </script>
+</body>

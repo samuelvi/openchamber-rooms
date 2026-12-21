@@ -12,7 +12,9 @@ slug="$(printf '%s' "${PROJECT_NAME:-openchamber-rooms}" | tr '[:upper:]' '[:low
 [[ -n "$slug" ]] || { echo "PROJECT_NAME must contain a letter or digit" >&2; exit 1; }
 # The canonical checkout path distinguishes worktrees without requiring Git.
 checkout_id="$(printf '%s' "$ROOMS_ROOT" | sha256sum | cut -c1-12)"
-export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+LOCAL_UID="$(id -u)"
+LOCAL_GID="$(id -g)"
+export LOCAL_UID LOCAL_GID
 exec docker compose \
   -p "${slug}-${ENV_NAME}-${checkout_id}" \
   -f "${ROOMS_ROOT}/docker/${ENV_NAME}/docker-compose.yml" "$@"

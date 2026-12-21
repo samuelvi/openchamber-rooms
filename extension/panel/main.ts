@@ -85,7 +85,7 @@ function renderHistory(history: History) {
     node.className = "message";
     const role = document.createElement("strong");
     role.textContent = message.role;
-    node.append(role, document.createTextNode("\n" + message.text));
+    node.append(role, document.createTextNode(`\n${message.text}`));
     return node;
   }));
   if (atBottom) container.scrollTop = container.scrollHeight;
@@ -105,7 +105,7 @@ async function refresh(preferred = rooms.value) {
       new Option(`${item.projectId} · ${item.sessionId} · ${item.state}`, item.id)));
     if (room) rooms.value = room.id;
     selectRoom(room);
-    if (!room || room.state !== "active") {
+    if (room?.state !== "active") {
       status.textContent = room ? "Room closed. Reopening requires new invitations." : "No shared rooms.";
       return;
     }

@@ -26,13 +26,13 @@ export function renderRequests(container: HTMLElement, roomId: string, permissio
       button.textContent = decision === "once" ? "Allow once" : "Reject";
       button.onclick = async () => {
         const buttons = section.querySelectorAll("button");
-        buttons.forEach(item => item.disabled = true);
+        for (const item of buttons) item.disabled = true;
         try {
           await call("requests.reply", { roomId, requestId: permission.id, decision });
           section.remove();
           delete container.dataset.signature;
         } catch (error) {
-          buttons.forEach(item => item.disabled = false);
+          for (const item of buttons) item.disabled = false;
           showError(error);
         }
       };
@@ -45,10 +45,9 @@ export function renderRequests(container: HTMLElement, roomId: string, permissio
     const title = document.createElement("h3");
     title.textContent = item.title;
     form.append(title);
-    const controls = new Map<string, HTMLInputElement | HTMLSelectElement>();
-    const labels = new Map<string, HTMLLabelElement>();
-    const value = (field: Field): Answer | undefined => {
-      const control = controls.get(field.key)!;
+    type Control = HTMLInputElement | HTMLSelectElement;
+    const controls: { field: Field; control: Control; label: HTMLLabelElement }[] = [];
+    const value = (field: Field, control: Control): Answer | undefined => {
       if (field.type === "multiselect") {
         return Array.from((control as HTMLSelectElement).selectedOptions).map(option => option.value);
       }
@@ -58,14 +57,12 @@ export function renderRequests(container: HTMLElement, roomId: string, permissio
     };
     const collect = () => {
       const answer: Record<string, Answer> = Object.create(null);
-      for (const field of item.fields) {
-        if (field.type === "external") continue;
+      for (const { field, control, label } of controls) {
         const enabled = active(field, answer);
-        const control = controls.get(field.key)!;
-        labels.get(field.key)!.hidden = !enabled || !!field.hidden;
+        label.hidden = !enabled || !!field.hidden;
         control.disabled = !enabled || !!field.hidden;
         control.required = enabled && !field.hidden && !!field.required && field.type !== "boolean";
-        const current = field.hidden ? field.default : value(field);
+        const current = field.hidden ? field.default : value(field, control);
         if (enabled && current !== undefined) answer[field.key] = current;
       }
       return answer;
@@ -80,7 +77,7 @@ export function renderRequests(container: HTMLElement, roomId: string, permissio
         form.append(label);
         continue;
       }
-      let control: HTMLInputElement | HTMLSelectElement;
+      let control: Control;
       if (field.options) {
         const select = document.createElement("select");
         select.multiple = field.type === "multiselect";
@@ -106,8 +103,7 @@ export function renderRequests(container: HTMLElement, roomId: string, permissio
         input.checked = field.default === true;
         control = input;
       }
-      controls.set(field.key, control);
-      labels.set(field.key, label);
+      controls.push({ field, control, label });
       label.append(control);
       form.append(label);
     }

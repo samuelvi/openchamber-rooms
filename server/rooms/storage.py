@@ -10,7 +10,6 @@ from pathlib import Path
 
 from .errors import RoomsError
 
-
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
@@ -61,7 +60,7 @@ class Store:
             fcntl.flock(self.process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             self.process_lock.close()
-            raise RoomsError("BUSY", "another Rooms process owns this database")
+            raise RoomsError("BUSY", "another Rooms process owns this database") from None
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row

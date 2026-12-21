@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
@@ -14,7 +14,7 @@ from rooms.server import RoomsServer
 
 class FakeOpenCode:
     def __init__(self):
-        self.sessions = {"ses_a": {"id": "ses_a", "title": "Synthetic"}}
+        self.sessions: dict[str, dict[str, object]] = {"ses_a": {"id": "ses_a", "title": "Synthetic"}}
         self.prompts = []
 
     def session(self, session_id):
@@ -38,7 +38,7 @@ class FakeOpenCode:
         self.prompts.append((session_id, message_id, text))
 
 
-class RoomsTests(unittest.TestCase):
+class RoomsTestCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
@@ -62,6 +62,8 @@ class RoomsTests(unittest.TestCase):
     def call(self, actor, op, **input):
         return self.server.dispatch(actor, {"v": 1, "requestId": "r", "op": op, "input": input})
 
+
+class RoomsTests(RoomsTestCase):
     def test_owner_shares_and_member_sees_only_shared_room(self):
         room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")
         self.call("room1", "rooms.invite", roomId=room["id"], username="user1")

@@ -32,7 +32,8 @@ def load_config(path: Path) -> Config:
         target = path.parent / Path(value).expanduser()
         return target.parent.resolve() / target.name
 
-    if not isinstance(raw, dict) or not isinstance(raw.get("projects", {}), dict):
+    valid_structure = isinstance(raw, dict) and isinstance(raw.get("projects", {}), dict)
+    if not valid_structure:
         raise ValueError("configuration and projects must be objects")
     members = raw.get("members", [])
     if not isinstance(members, list) or not all(isinstance(item, str) for item in members):

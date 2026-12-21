@@ -1,6 +1,6 @@
 FROM oven/bun:1.3.14 AS bun
 FROM node:22-bookworm-slim AS node
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS toolchain
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libstdc++6 ca-certificates \
@@ -20,5 +20,17 @@ WORKDIR /opt/rooms/extension
 COPY extension/package.json extension/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 WORKDIR /opt/rooms
+
+FROM toolchain AS lint
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends make \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements-lint.txt ./
+RUN python3 -m pip install --no-cache-dir -r requirements-lint.txt
+ENV RUFF_CACHE_DIR=/tmp/ruff MYPY_CACHE_DIR=/tmp/mypy
+COPY . .
+CMD ["make", "lint"]
+
+FROM toolchain AS build
 COPY . .
 CMD ["bash", "docker/scripts/build.sh"]

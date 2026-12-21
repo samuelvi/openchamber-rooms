@@ -1,10 +1,21 @@
+---
+x-build: &build
+  context: ../..
+  dockerfile: docker/Dockerfile
+  args:
+    LOCAL_UID: "${LOCAL_UID}"
+
+x-job: &job
+  user: "${LOCAL_UID}:${LOCAL_GID}"
+  network_mode: none
+
 services:
-  tests:
+  lint:
+    <<: *job
     build:
-      context: ../..
-      dockerfile: docker/Dockerfile
-      args:
-        LOCAL_UID: "${LOCAL_UID}"
-    user: "${LOCAL_UID}:${LOCAL_GID}"
-    network_mode: none
+      <<: *build
+      target: lint
+  tests:
+    <<: *job
+    build: *build
     command: ["python3", "-m", "unittest", "discover", "-s", "tests", "-v"]

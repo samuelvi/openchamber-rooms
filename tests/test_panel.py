@@ -30,9 +30,10 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(files[self.path].read_bytes())
 
 
-@unittest.skipUnless(CHROME, "requires Chrome or Chromium and a built panel")
 class PanelTests(unittest.TestCase):
     def test_share_switch_and_send_with_sdk(self):
+        if not CHROME:
+            self.skipTest("requires Chrome or Chromium and a built panel")
         with tempfile.TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
             worker = threading.Thread(target=server.serve_forever)
             worker.start()

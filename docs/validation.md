@@ -1,33 +1,56 @@
 # Validation status
 
-Rooms is a prototype. Packaging checks and simulated backend tests do not establish compatibility with real OpenChamber or OpenCode instances.
+Rooms is a prototype. Packaging checks and simulated backend tests do not establish compatibility with real OpenChamber
+or OpenCode instances.
 
 ## Contract baseline
 
 The adapter targets OpenCode **2.6.4**, not an unversioned development API. Source references:
 
-- [Session routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts): response envelopes, asynchronous prompt admission, idempotent message IDs, inbox lookup, and forms.
-- [Message routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/message.ts): paginated `{data, cursor}` history.
-- [Session messages](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/session-message.ts): user text and assistant text blocks.
-- [Permission routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/permission.ts): session-scoped listing and decisions.
+- [Session routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts): response
+  envelopes, asynchronous prompt admission, idempotent message IDs, inbox lookup, and forms.
+- [Message routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/message.ts): paginated
+  `{data, cursor}` history.
+- [Session messages](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/session-message.ts): user
+  text and assistant text blocks.
+- [Permission routes](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/permission.ts):
+  session-scoped listing and decisions.
 - [Form schema](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/schema/src/form.ts): field and answer shapes.
-- `@openchamber/sdk@2.11.0`, `API.md` and `GUEST_SERVICES.md`: `open` actions arrive via `onItem`, including the initial ready item. The bridge uses a service port, bearer token and named socket. Requests over the SDK's 64,000-character string limit use the byte transport.
+- `@openchamber/sdk@2.11.0`, `API.md` and `GUEST_SERVICES.md`: `open` actions arrive via `onItem`, including the initial
+  ready item. The bridge uses a service port, bearer token and named socket. Requests over the SDK's 64,000-character
+  string limit use the byte transport.
 
-These are source-level checks, not a live compatibility result. The panel polls every five seconds while visible. Rooms extracts user and assistant text from the latest 100 delivered events, oldest first. It omits tool output, reasoning, files and synthetic events. Each text is limited to 128 KiB plus a truncation notice, with a 1 MiB JSON budget for recent messages. The server rejects upstream responses above 16 MiB. Permissions support allow-once and reject. Forms support standard string, numeric, boolean, and selection fields; external/custom-option forms direct users to the original interface.
+These are source-level checks, not a live compatibility result. The panel polls every five seconds while visible. Rooms
+extracts user and assistant text from the latest 100 delivered events, oldest first. It omits tool output, reasoning,
+files and synthetic events. Each text is limited to 128 KiB plus a truncation notice, with a 1 MiB JSON budget for
+recent messages. The server rejects upstream responses above 16 MiB. Permissions support allow-once and reject. Forms
+support standard string, numeric, boolean, and selection fields; external/custom-option forms direct users to the
+original interface.
 
-Uncertain submissions are not resent automatically. “Check uncertain delivery” searches the upstream message and inbox IDs. If neither confirms acceptance, the submission remains uncertain. A process restart marks in-flight submissions uncertain. Cancellation applies only before dispatch. The panel can recover uncertain sends from the current user's 25 most recent submissions in the room. OpenCode acceptance means the message was queued, not that the agent finished.
+Uncertain submissions are not resent automatically. “Check uncertain delivery” searches the upstream message and inbox
+IDs. If neither confirms acceptance, the submission remains uncertain. A process restart marks in-flight submissions
+uncertain. Cancellation applies only before dispatch. The panel can recover uncertain sends from the current user's 25
+most recent submissions in the room. OpenCode acceptance means the message was queued, not that the agent finished.
 
-Spec reservations protect cooperating clients within one Rooms server process. External filesystem writers do not participate. A process lock enforces one server per database; use a distinct socket for each database.
+Spec reservations protect cooperating clients within one Rooms server process. External filesystem writers do not
+participate. A process lock enforces one server per database; use a distinct socket for each database.
 
 ## Local checks
 
-- `make docker-test` includes isolated root-only tests for peer identity and a room shared by an owner and two distinct collaborator UIDs. They cover invitations, author attribution and revocation without changing host accounts. OpenCode is simulated.
+- `make lint` and `make docker-lint` run static analysis on the source code, configuration and Markdown guides.
+- `make docker-test` includes isolated root-only tests for peer identity and a room shared by an owner and two distinct
+  collaborator UIDs. They cover invitations, author attribution and revocation without changing host accounts. OpenCode
+  is simulated.
 - `make docker-build` type-checks TypeScript, bundles the panel and checks the SDK manifest and archives.
-- After building, `python3 -m unittest tests.test_panel -v` uses local Chrome or Chromium with a temporary profile. The fixture drives the real SDK via `postMessage` and simulates the OpenChamber host and service. It exercises two Share actions, a late history response, message routing, a disconnected editor and a large save. The test skips when the browser is absent.
+- After building, `python3 -m unittest tests.test_panel -v` uses local Chrome or Chromium with a temporary profile. The
+  fixture drives the real SDK via `postMessage` and simulates the OpenChamber host and service. It exercises two Share
+  actions, a conditional form field, a late history response, message routing, a disconnected editor and a large save.
+  The test skips when the browser is absent.
 
 ## Required before real-data use
 
-- Verify the SDK service environment, socket mapping, and browser installation against the supported OpenChamber version.
+- Verify the SDK service environment, socket mapping, and browser installation against the supported OpenChamber
+  version.
 - Verify OpenCode session, prompt, history, permission, and question APIs against the target version.
 - Exercise the owner and two distinct Linux collaborator accounts through actual web instances.
 - Test membership revocation, room closure, concurrent submissions and saves, disconnects, and restart recovery.

@@ -167,14 +167,14 @@ class RoomsServer:
         if project != required(data, "projectId"):
             raise RoomsError("FORBIDDEN", "project is not part of this room")
         if op == "specs.list":
-            result = self.specs.list(project)
+            specs = self.specs.list(project)
             self.store.require_active(room_id, actor)
-            return result
+            return specs
         path = required(data, "path")
         if op == "specs.read":
-            result = self.specs.read(project, path)
+            spec = self.specs.read(project, path)
             self.store.require_active(room_id, actor)
-            return result
+            return spec
         if op == "specs.save":
             generation = data.get("generation")
             if type(generation) is not int:

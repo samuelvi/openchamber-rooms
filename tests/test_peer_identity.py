@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
-from rooms.identity import peer_identity
 from rooms.config import Config
+from rooms.identity import peer_identity
 from rooms.server import RoomsServer
 from tests.test_rooms import FakeOpenCode
 
@@ -40,8 +40,8 @@ class PeerIdentityTests(unittest.TestCase):
                     frame = {"v": 1, "requestId": "test", "op": op, "input": data}
                     with subprocess.Popen(
                         [sys.executable, "-c",
-                         "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
-                         "s.sendall(sys.stdin.buffer.readline()); print(s.makefile().readline())", str(path)],
+                         ("import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
+                         "s.sendall(sys.stdin.buffer.readline()); print(s.makefile().readline())"), str(path)],
                         user=pwd.getpwnam(name).pw_uid, group=pwd.getpwnam(name).pw_gid, extra_groups=[],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                     ) as child:

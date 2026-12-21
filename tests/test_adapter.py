@@ -7,17 +7,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
-from rooms.opencode import OpenCode
 from rooms.errors import RoomsError
+from rooms.opencode import OpenCode
 
 
 class AdapterTests(unittest.TestCase):
     def test_acknowledgement_and_reconciliation_match_exact_message_id(self):
         adapter = OpenCode("http://localhost")
-        for payload in [None, {"data": []}, {"data": {"id": "msg_other"}}]:
-            with patch.object(adapter, "request", return_value=payload):
-                with self.assertRaises(RoomsError):
-                    adapter.prompt("ses_a", "msg_expected", "hello")
+        payloads: list[object] = [None, {"data": []}, {"data": {"id": "msg_other"}}]
+        for payload in payloads:
+            with patch.object(adapter, "request", return_value=payload), self.assertRaises(RoomsError):
+                adapter.prompt("ses_a", "msg_expected", "hello")
         with patch.object(adapter, "request", side_effect=[
             RoomsError("NOT_FOUND"), {"data": [{"id": "msg_expected"}]},
         ]):

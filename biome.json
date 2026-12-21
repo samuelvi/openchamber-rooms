@@ -1,0 +1,12 @@
+{
+  "files": {
+    "includes": ["**", "!!extension/panel/main.js"]
+  },
+  "linter": {
+    "rules": {
+      "correctness": {
+        "noUndeclaredVariables": "error"
+      }
+    }
+  }
+}

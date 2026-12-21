@@ -22,7 +22,7 @@ class Specs:
         try:
             root = self.roots[project]
         except KeyError:
-            raise RoomsError("NOT_FOUND", "project not found")
+            raise RoomsError("NOT_FOUND", "project not found") from None
         root = root.resolve()
         if not root.is_dir():
             raise RoomsError("OFFLINE", "project root is unavailable")

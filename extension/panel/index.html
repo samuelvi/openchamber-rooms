@@ -29,16 +29,16 @@
   <main class="layout">
     <header class="toolbar"><strong>Rooms</strong><span id="identity" class="muted">Connecting…</span></header>
     <section class="panel">
-      <div class="toolbar"><label for="rooms">Room</label><select id="rooms"></select><button id="refresh">Refresh</button></div>
+      <div class="toolbar"><label for="rooms">Room</label><select id="rooms"></select><button type="button" id="refresh">Refresh</button></div>
       <div id="owner-controls" class="toolbar hidden">
         <label for="project">Project</label><select id="project"></select>
         <span id="share-target"></span>
-        <button id="share" disabled>Share selected session</button>
+        <button type="button" id="share" disabled>Share selected session</button>
         <input id="member" aria-label="Member username" placeholder="Username (e.g. user1)" maxlength="64">
-        <button id="invite">Invite</button>
-        <button id="revoke">Revoke member</button>
-        <button id="close-room">Close room</button>
-        <button id="reopen-room">Reopen room</button>
+        <button type="button" id="invite">Invite</button>
+        <button type="button" id="revoke">Revoke member</button>
+        <button type="button" id="close-room">Close room</button>
+        <button type="button" id="reopen-room">Reopen room</button>
       </div>
       <p id="status" class="muted">Loading…</p>
     </section>
@@ -46,23 +46,23 @@
     <section id="requests" class="panel" aria-label="Agent requests"></section>
     <section class="panel">
       <textarea id="prompt" aria-label="Message" maxlength="16384" placeholder="Write a message…" disabled></textarea>
-      <div class="toolbar"><button id="send" disabled>Send</button><span id="send-status" class="muted" role="status"></span></div>
-      <button id="check-send" hidden>Check uncertain delivery</button>
+      <div class="toolbar"><button type="button" id="send" disabled>Send</button><span id="send-status" class="muted" role="status"></span></div>
+      <button type="button" id="check-send" hidden>Check uncertain delivery</button>
     </section>
     <section class="panel"><strong>Specs</strong><div id="specs" class="muted">Select a room.</div></section>
     <section id="editor" class="panel hidden">
       <strong id="spec-name"></strong>
       <textarea id="spec-text" aria-label="Spec contents"></textarea>
-      <button id="save-spec">Save spec</button>
-      <button id="release-spec">Release editor</button>
+      <button type="button" id="save-spec">Save spec</button>
+      <button type="button" id="release-spec">Release editor</button>
       <span id="spec-status" class="muted"></span>
     </section>
     <p id="error" class="error" role="alert"></p>
     <dialog id="discard">
       <form method="dialog">
         <p id="discard-message"></p>
-        <button value="keep" autofocus>Keep editing</button>
-        <button value="discard">Discard changes</button>
+        <button type="submit" value="keep" autofocus>Keep editing</button>
+        <button type="submit" value="discard">Discard changes</button>
       </form>
     </dialog>
   </main>

@@ -2,9 +2,13 @@ __pycache__/
 *.py[cod]
 node_modules/
 .venv/
+.mypy_cache/
+.ruff_cache/
+.rumdl_cache/
 .env
 .env.*
 !.env.example
 docs/wip/backups/
 .worktrees/
 .DS_Store
+.idea/
