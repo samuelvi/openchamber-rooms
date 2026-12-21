@@ -204,6 +204,19 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(saved, self.call("room1", "specs.read", path="one.md", **args))
         self.assertEqual((root / "one.md").stat().st_mode & 0o777, 0o640)
 
+    def test_save_spec_at_filename_limit(self):
+        room = self.share_room()
+        root = self.server.config.projects["main"]
+        name = "a" * (os.pathconf(root, "PC_NAME_MAX") - len(".md")) + ".md"
+        path = root / name
+        path.write_text("before")
+        args = {"roomId": room["id"], "projectId": "main", "path": name}
+        lease = self.call("room1", "specs.acquire", **args)
+        version = self.call("room1", "specs.read", **args)["version"]
+        saved = self.call("room1", "specs.save", **args, **lease, baseVersion=version, text="after")
+        self.assertEqual(saved["name"], name)
+        self.assertEqual(path.read_text(), "after")
+
     def test_invalid_inputs_never_reach_opencode(self):
         room = self.share_room()
         invalid_inputs: list[object] = [None, [], False, {"roomId": room["id"], "text": {}, "nonce": "x"}]

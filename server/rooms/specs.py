@@ -94,7 +94,7 @@ class Specs:
 
     @staticmethod
     def _replace(path: Path, content: bytes) -> None:
-        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        fd, temporary = tempfile.mkstemp(prefix=".rooms-", dir=path.parent)
         try:
             with os.fdopen(fd, "wb") as stream:
                 os.fchmod(fd, path.stat().st_mode & 0o777)
