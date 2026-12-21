@@ -3,6 +3,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import ExitStack
 from functools import wraps
 from pathlib import Path
 
@@ -75,19 +76,25 @@ def locked(method):
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.process_lock = path.with_suffix(path.suffix + ".lock").open("a")
-        try:
-            fcntl.flock(self.process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.process_lock.close()
-            raise RoomsError("BUSY", "another Rooms process owns this database") from None
         self.lock = threading.RLock()
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript(SCHEMA)
+        with ExitStack() as cleanup:
+            self.process_lock = cleanup.enter_context(path.with_suffix(path.suffix + ".lock").open("a"))
+            try:
+                fcntl.flock(self.process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RoomsError("BUSY", "another Rooms process owns this database") from None
+            self.db = sqlite3.connect(path, check_same_thread=False)
+            cleanup.callback(self.db.close)
+            self.db.row_factory = sqlite3.Row
+            self._initialize()
+            cleanup.pop_all()
+
+    def _initialize(self) -> None:
+        # Even enabling WAL in SCHEMA modifies the database on disk.
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > 1:
             raise RoomsError("INVALID", "database requires a newer Rooms server")
+        self.db.executescript(SCHEMA)
         if version == 0:
             self.db.executescript("""
                 BEGIN IMMEDIATE;

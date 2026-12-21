@@ -13,6 +13,27 @@ from tests.test_rooms import RoomsTestCase
 
 
 class ManagementTests(RoomsTestCase):
+    def test_newer_database_is_rejected_without_writes_or_retained_lock(self):
+        path = self.server.config.database_path.with_name("future.db")
+        db = sqlite3.connect(path)
+        try:
+            db.execute("PRAGMA user_version=2")
+        finally:
+            db.close()
+        original = path.read_bytes()
+        try:
+            Store(path)
+        except RoomsError as first:
+            self.assertEqual(first.code, "INVALID")
+            self.assertEqual(path.read_bytes(), original)
+            # Retry while the traceback still references the failed constructor.
+            with self.assertRaises(RoomsError) as error:
+                Store(path)
+            self.assertEqual(error.exception.code, "INVALID")
+            self.assertEqual(path.read_bytes(), original)
+        else:
+            self.fail("opened a database from a newer server")
+
     def test_existing_database_migrates_once_without_opencode(self):
         path = self.server.config.database_path.with_name("old.db")
         db = sqlite3.connect(path)
