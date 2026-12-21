@@ -15,7 +15,7 @@ packages = ["rooms"]
 src = [".", "server"]
 
 [tool.ruff.lint]
-extend-select = ["B", "I", "UP"]
+extend-select = ["B", "C4", "I", "PIE", "RUF100", "UP"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -24,6 +24,8 @@ explicit_package_bases = true
 scripts_are_modules = true
 check_untyped_defs = true
 warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
 
 [tool.rumdl.MD013]
 line-length = 120

@@ -71,10 +71,12 @@ npm ci --prefix extension --ignore-scripts
 make lint
 ```
 
-- `make lint-code` runs Ruff and mypy on Python, including tests and `roomsctl`. TypeScript checks the panel.
-  Biome checks TypeScript, JavaScript, HTML and JSON. ShellCheck and yamllint check the scripts and YAML files.
+- `make lint-code` runs Ruff and mypy on Python, including tests and `roomsctl`. TypeScript checks the panel,
+  including indexed access. Node checks the bundled panel and service syntax. Biome checks TypeScript, JavaScript,
+  HTML and JSON. ShellCheck checks Bash scripts, `sh -n` checks OpenRC syntax and yamllint checks YAML files.
 - `make lint-docs` checks Markdown structure, local links and heading anchors with rumdl, Bash examples with
-  ShellCheck and spelling with codespell. It needs only the Python tool environment.
+  ShellCheck and spelling with codespell. It also loads `config.example.json` in a temporary directory to compare
+  paths and account settings with the extension manifest and systemd unit. It needs only the Python tool environment.
 
 Both checks run without rewriting files. Edit the panel sources in `extension/panel/*.ts` and rebuild to update
 the generated `main.js`. GitHub Actions runs the checks on pushes and pull requests.

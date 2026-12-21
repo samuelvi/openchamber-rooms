@@ -11,6 +11,30 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 from rooms.config import Config, check_config, load_config
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ExampleConfigTests(unittest.TestCase):
+    def test_example_matches_the_extension_and_service(self):
+        manifest = json.loads((ROOT / "extension/package.json").read_text())
+        sockets = manifest["openchamber"]["contributes"]["service"]["permissions"]["sockets"]
+        socket_path = next(item["path"] for item in sockets if item["id"] == "rooms")
+        unit = (ROOT / "deploy/openchamber-rooms.service").read_text().splitlines()
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            path = root / "etc/openchamber-rooms/rooms.json"
+            path.parent.mkdir(parents=True)
+            path.write_bytes((ROOT / "config.example.json").read_bytes())
+            config = load_config(path)
+            self.assertEqual(config.socket_path, root / socket_path.lstrip("/"))
+            self.assertEqual(config.database_path, root / "var/lib/openchamber-rooms/rooms.sqlite3")
+            self.assertEqual(config.opencode_password_file, path.parent / "opencode.password")
+            self.assertEqual(config.session_directories, {"main": root / "srv/openchamber-rooms/main"})
+            specs = config.session_directories["main"] / "specs"
+            self.assertEqual(config.projects, {"main": specs})
+            self.assertIn(f"ReadWritePaths=/{specs.relative_to(root)}", unit)
+            self.assertIn(f"User={config.owner}", unit)
+
 
 class ConfigCheckTests(unittest.TestCase):
     def setUp(self):
@@ -77,7 +101,7 @@ class ConfigTests(unittest.TestCase):
                     load_config(path)
 
     def test_password_file_is_required(self):
-        raw = json.loads((Path(__file__).parents[1] / "config.example.json").read_text())
+        raw = json.loads((ROOT / "config.example.json").read_text())
         del raw["opencode_password_file"]
         with TemporaryDirectory() as folder:
             path = Path(folder) / "rooms.json"

@@ -23,6 +23,8 @@ lint-code:
 	ruff check $(PYTHON_SOURCES)
 	mypy $(PYTHON_SOURCES)
 	extension/node_modules/.bin/tsc --project extension/tsconfig.json
+	node --check extension/panel/main.js
+	node --check extension/service/main.js
 	extension/node_modules/.bin/biome lint --error-on-warnings extension tests contracts config.example.json docker/test/web/suite.mjs
 	shellcheck docker/scripts/*.sh
 	sh -n deploy/openchamber-rooms.initd
@@ -31,3 +33,4 @@ lint-code:
 lint-docs:
 	rumdl check --no-cache --deny-config-warnings *.md docs
 	codespell --skip=docs/wip/backups *.md docs
+	python3 -m unittest tests.test_config.ExampleConfigTests
