@@ -3,6 +3,7 @@ import os
 import pwd
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,22 +12,36 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 from rooms.config import Config, check_config, load_config
 
 
-class ConfigTests(unittest.TestCase):
-    def test_only_the_owner_can_serve(self):
-        uid = os.geteuid()
-        owner = pwd.getpwuid(uid).pw_name
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            password = root / "password"
-            password.write_text("test-only")
-            password.chmod(0o600)
-            config = Config(root / "socket", root / "db", "http://localhost", password, owner, (), {"main": root})
-            self.assertEqual(check_config(config, for_serve=True), [])
-            with patch("rooms.config.os.geteuid", return_value=uid + 1):
-                self.assertEqual(check_config(config), [])
-                self.assertEqual(check_config(config, for_serve=True),
-                                 [f"server must run as configured owner: {owner}"])
+class ConfigCheckTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        password = root / "password"
+        password.write_text("test-only")
+        password.chmod(0o600)
+        owner = pwd.getpwuid(os.geteuid()).pw_name
+        self.config = Config(root / "socket", root / "db", "http://localhost", password, owner, (), {"main": root})
 
+    def test_only_the_owner_can_serve(self):
+        self.assertEqual(check_config(self.config, for_serve=True), [])
+        with patch("rooms.config.os.geteuid", return_value=os.geteuid() + 1):
+            self.assertEqual(check_config(self.config), [])
+            self.assertEqual(check_config(self.config, for_serve=True),
+                             [f"server must run as configured owner: {self.config.owner}"])
+
+    def test_opencode_endpoint(self):
+        for url in ("http://localhost:4096", "https://[::1]:65535", "https://localhost"):
+            with self.subTest(url=url):
+                self.assertEqual(check_config(replace(self.config, opencode_url=url)), [])
+        for url in ("http://localhost:abc", "http://localhost:65536", "http://localhost:0",
+                    "http://bad host", "http://[::1"):
+            with self.subTest(url=url):
+                errors = check_config(replace(self.config, opencode_url=url))
+                self.assertTrue(any("opencode_url" in error for error in errors))
+
+
+class ConfigTests(unittest.TestCase):
     def test_password_file_is_required(self):
         raw = json.loads((Path(__file__).parents[1] / "config.example.json").read_text())
         del raw["opencode_password_file"]

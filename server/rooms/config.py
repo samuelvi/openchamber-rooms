@@ -54,10 +54,18 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
     problems: list[str] = []
     if platform.system() != "Linux":
         problems.append("production requires Linux for SO_PEERCRED UID authentication")
-    endpoint = urlsplit(config.opencode_url)
-    if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname or
-            endpoint.username is not None or endpoint.query or endpoint.fragment):
-        problems.append("opencode_url must be an HTTP(S) base URL without credentials, query or fragment")
+    try:
+        endpoint = urlsplit(config.opencode_url)
+        # urlsplit validates the port only when it is accessed.
+        valid_endpoint = (
+            endpoint.scheme in {"http", "https"} and endpoint.hostname and endpoint.port != 0
+            and endpoint.username is None and not endpoint.query and not endpoint.fragment
+            and not any(char.isspace() for char in config.opencode_url)
+        )
+    except ValueError:
+        valid_endpoint = False
+    if not valid_endpoint:
+        problems.append("opencode_url must be a valid HTTP(S) base URL without credentials, query or fragment")
     if config.socket_path == config.database_path:
         problems.append("socket and database must use different paths")
     if config.socket_path.is_symlink() or (config.socket_path.exists() and not config.socket_path.is_socket()):
