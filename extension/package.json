@@ -40,6 +40,6 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@openchamber/sdk": "2.11.1",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }
