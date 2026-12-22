@@ -239,20 +239,25 @@ async function save() {
   validate();
   try {
     let id = "";
+    let sessionId: string | undefined;
     if (action === "create") {
       const input = { projectId: project.value, sessionId: sessions.value, name: name.value };
       if (!await canLeave()) return;
       id = (await call("rooms.share", input)).id;
+      // Reusing a room returns its primary chat, which may differ from the shared one.
+      sessionId = input.sessionId;
     } else if (original) {
       const input = { roomId: original.id, revision: original.revision };
       if (action === "add" || action === "remove") {
         if (!await canLeave()) return;
-        const updated = action === "add"
-          ? await call("rooms.addProject", { ...input, projectId: project.value, sessionId: sessions.value })
-          : await call("rooms.removeProject", { ...input, projectId: original.projectId });
-        dialog.close();
-        await navigate(updated.id, false, action === "add" ? sessions.value : updated.sessionId);
-        return;
+        id = original.id;
+        if (action === "add") {
+          sessionId = sessions.value;
+          await call("rooms.addProject", { ...input, projectId: project.value, sessionId });
+        } else {
+          const updated = await call("rooms.removeProject", { ...input, projectId: original.projectId });
+          sessionId = updated.sessionId;
+        }
       } else if (action === "delete") {
         if (!await canLeave()) return;
         await call("rooms.delete", input);
@@ -261,7 +266,7 @@ async function save() {
       }
     }
     dialog.close();
-    await navigate(id, false);
+    await navigate(id, false, sessionId);
   } catch (reason) {
     error.textContent = reason instanceof Error ? reason.message : String(reason);
   } finally { saving = false; validate(); }

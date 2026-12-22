@@ -34,15 +34,21 @@ function service({op, input}) {
   const room = rooms.find(r => r.id === input.roomId);
   switch (op) {
     case "me": return {username: "room1", role: "owner"};
-    case "projects.list": return [{id: "main"}];
+    case "projects.list": return [{id: "main"}, {id: "other"}];
     case "rooms.list": return rooms;
     case "rooms.share":
+      for (const existing of rooms) {
+        if (existing.projects.some(p => p.sessionId === input.sessionId)) return existing;
+      }
       rooms.push({id: `room_${input.sessionId}`, sessionId: input.sessionId, projectId: input.projectId,
                   projects: [{sessionId: input.sessionId, projectId: input.projectId, sessionTitle: input.sessionId}],
                   name: input.name, revision: 1, sessionTitle: input.sessionId,
                   state: "active", role: "owner", members: [{username: "room1", role: "owner"}]});
       return rooms.at(-1);
-    case "chat.history": return {room, submissions, messages: [{role: "user", text: room.sessionId}]};
+    case "chat.history": {
+      const target = room.projects.find(p => p.sessionId === input.sessionId);
+      return {room: {...room, ...target}, submissions, messages: [{role: "user", text: target.sessionId}]};
+    }
     case "chat.send": sent.push(input); return {state: "accepted"};
     case "chat.confirm":
       assert(input.roomId === "room_ses_a" && input.nonce === "pending", "wrong submission confirmed");
@@ -156,6 +162,16 @@ async function run() {
   el("check-send").click();
   await waitFor(() => el("check-send").hidden && !el("prompt").value, "confirm submission");
   assert(sent.length === 1, "uncertain submission resent");
+  rooms[0].projects.push({sessionId: "ses_other", projectId: "other", sessionTitle: "Other"});
+  post({type: "item", payload: {item: item("ses_other")}});
+  await waitFor(() => el("room-dialog").open && el("session").value === "ses_other", "existing secondary chat");
+  el("project").value = "other";
+  el("share").click();
+  await waitFor(() => el("room-project").value === "ses_other", "shared secondary chat not selected");
+  el("prompt").value = "For the second project";
+  el("send").click();
+  await waitFor(() => sent.length === 2, "secondary send");
+  assert(sent[1].projectId === "other" && sent[1].sessionId === "ses_other", "prompt sent to wrong project");
   document.body.dataset.test = "passed";
 }
 frame.src = "/panel/";
