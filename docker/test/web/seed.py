@@ -8,7 +8,7 @@ OWNER = Path("/home/room1")
 
 def main():
     config = json.loads((OWNER / "rooms.json").read_text())
-    session_a, _, session_b = json.loads((OWNER / "sessions.json").read_text())
+    session_a, _, session_b, _ = json.loads((OWNER / "sessions.json").read_text())
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(15)
         client.connect(config["socket_path"])

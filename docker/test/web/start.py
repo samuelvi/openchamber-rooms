@@ -215,6 +215,7 @@ def main():
         wait_for(lambda client=client: client.request("GET", "/api/session?limit=1") is not None, key)
         clients[key] = client
         projects[key] = {"directory": str(root), "specs": str(root / "specs"), "opencode_socket": str(api / "api.sock"),
+                         "label": f"Proyecto {key} · {PROJECTS[key][0]}",
                          "opencode_password_file": str(api / "password")}
     write(OWNER / "rooms.json", {"owner": "room1", "members": ["user1", "user2"], "socket_path": str(SOCKET),
           "database_path": "rooms.db", "projects": projects})
@@ -231,10 +232,10 @@ def main():
         write(Path(f"/run/web-{3101 + i}"), ui_password, "root")
         launch(user, ["openchamber", "serve", "--foreground", "--port", str(3101 + i), "--host", "0.0.0.0"],
                OPENCODE_HOST=origin, OPENCODE_SKIP_START="true", OPENCODE_PASSWORD=secret,
-               OPENCHAMBER_UI_PASSWORD=ui_password)
+               OPENCHAMBER_UI_PASSWORD=ui_password, ROOMS_WEB_SOCKET=str(SOCKET) if i else "")
 
     ids = []
-    for project, title in [("A", "Review A"), ("A", "Other A"), ("B", "Review B")]:
+    for project, title in [("A", "Review A"), ("A", "Other A"), ("B", "Review B"), ("B", "Other B")]:
         data = {"title": title, "location": {"directory": str(OWNER / project)}}
         ids.append(clients[project].request("POST", "/api/session", data)["data"]["id"])
     write(OWNER / "sessions.json", ids)

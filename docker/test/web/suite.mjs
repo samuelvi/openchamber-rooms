@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 const evidence = "/tmp/evidence";
 mkdirSync(evidence, { recursive: true });
 const read = path => readFileSync(path, "utf8");
-const [session, other, unrelated] = JSON.parse(read("/home/room1/sessions.json"));
+const [session, other, unrelated, secondB] = JSON.parse(read("/home/room1/sessions.json"));
 const browser = await chromium.launch({ executablePath: "/usr/bin/chromium" });
 
 async function eventually(condition, label) {
@@ -32,6 +32,28 @@ async function openRooms(page, username) {
   const panel = page.getByRole("main").frameLocator("iframe[title=Rooms]").frameLocator("iframe");
   await panel.locator("#identity").filter({ hasText: username }).waitFor();
   return panel;
+}
+
+async function sharedProjects(context) {
+  const response = await context.request.get("/api/config/settings");
+  assert.ok(response.ok());
+  const { projects } = await response.json();
+  return projects.filter(p => p.path.startsWith("/run/openchamber-rooms/shared/"));
+}
+
+async function openSharedFile(context, own, foreign) {
+  const page = await context.newPage();
+  await page.goto("/");
+  const project = page.getByText(`Proyecto ${own} ·`, { exact: false }).first();
+  await project.hover();
+  assert.equal(await page.getByText(`Proyecto ${foreign} ·`, { exact: false }).count(), 0);
+  await page.getByRole("button", { name: "New session", exact: true }).last().click();
+  await page.getByRole("button", { name: "Files", exact: true }).last().click();
+  await page.getByText("specs", { exact: true }).first().click();
+  await page.getByText("proyecto.md", { exact: true }).first().click();
+  await page.getByText(own === "A" ? /Mostrar el nombre/ : /Mostrar el número/).first().waitFor();
+  await page.screenshot({ path: `${evidence}/11-project-${own}.png` });
+  await page.close();
 }
 
 async function restart() {
@@ -234,7 +256,8 @@ async function run() {
   await click("invite");
   await panel.locator("#members").filter({ hasText: "user2" }).waitFor();
   assert.equal(await room.count(), 2);
-  const guestB = await openRooms(await (await login(3103)).newPage(), "user2");
+  const memberB = await login(3103);
+  const guestB = await openRooms(await memberB.newPage(), "user2");
   for (const [view, own, foreign] of [[guest, "A", "B"], [guestB, "B", "A"]]) {
     await view.locator("#refresh").click();
     await view.locator("#rooms button").click();
@@ -254,6 +277,48 @@ async function run() {
     assert.ok(!(await view.locator("#messages").innerText()).includes(`${foreign} OK`));
   }
   console.log("10: separate room membership and real OpenCode read/write/execute probes in both directions");
+  const [a] = await sharedProjects(member);
+  const [b] = await sharedProjects(memberB);
+  const readFile = (context, project) => context.request.get(`/api/fs/read?path=${project.path}/specs/proyecto.md`);
+  assert.equal((await readFile(member, b)).status(), 403);
+  assert.equal((await readFile(memberB, a)).status(), 403);
+  await openSharedFile(member, "A", "B");
+  await openSharedFile(memberB, "B", "A");
+  console.log("11: native Projects and Files show each member only their assigned project");
+
+  await room.filter({ hasText: "New revision" }).click();
+  await click("add-project");
+  await panel.locator("#project").selectOption("B");
+  await panel.locator("#session").selectOption(secondB);
+  await click("share");
+  await panel.locator("#target").filter({ hasText: "Project B · Other B" }).waitFor();
+  await guest.locator("#refresh").click();
+  await guest.locator("#room-project").selectOption(secondB);
+  await guest.locator("#target").filter({ hasText: "Project B · Other B" }).waitFor();
+  await guest.locator("#prompt").fill("CHECK ISOLATION");
+  await guest.locator("#send").click();
+  await guest.locator('#messages [data-role="assistant"]').filter({ hasText: "B OK / A BLOCKED" }).waitFor();
+  assert.equal((await guest.locator("#messages").innerText()).includes("A OK / B BLOCKED"), false);
+  assert.deepEqual((await sharedProjects(member)).map(p => p.path), [a.path, b.path]);
+  assert.equal((await readFile(member, b)).status(), 200);
+  const sidebar = await member.newPage();
+  await sidebar.goto("/");
+  const nativeB = sidebar.getByText("Proyecto B · Pedidos · Rooms", { exact: true }).first();
+  await nativeB.waitFor();
+  await shot("12-multiple-projects");
+  await click("remove-project");
+  await click("share");
+  await panel.locator("#target").filter({ hasText: "Project A · Review A" }).waitFor();
+  assert.equal((await readFile(member, b)).status(), 403);
+  assert.equal((await readFile(memberB, b)).status(), 200);
+  await guest.locator("#refresh").click();
+  await guest.locator("#target").filter({ hasText: "Project A · Review A" }).waitFor();
+  assert.deepEqual((await sharedProjects(member)).map(p => p.path), [a.path]);
+  await sidebar.reload();
+  await sidebar.getByText("Proyecto A · Catálogo · Rooms", { exact: true }).first().waitFor();
+  await nativeB.waitFor({ state: "hidden" });
+  await sidebar.close();
+  console.log("12: additional project, independent chat, immediate revocation and retained access in another room");
 }
 
 try {

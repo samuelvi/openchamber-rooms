@@ -41,6 +41,8 @@ with tarfile.open("rooms-server.tar.gz") as archive:
     assert "docs/administration.md" in archive.getnames()
     assert archive.getmember("deploy/openchamber-rooms.service").isfile()
     assert archive.getmember("deploy/project-bridge.mjs").isfile()
+    assert archive.getmember("deploy/install-web.mjs").isfile()
+    assert archive.getmember("deploy/web-projects.mjs").isfile()
     assert archive.getmember("deploy/openchamber-rooms.initd").mode & 0o111
     config = json.load(archive.extractfile("config.example.json"))
     assert config["owner"] == "room1"

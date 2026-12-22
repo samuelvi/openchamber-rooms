@@ -17,5 +17,6 @@ COPY extension/package*.json extension/
 RUN npm ci --prefix extension --ignore-scripts
 FROM runtime AS web
 COPY . .
+RUN node deploy/install-web.mjs /usr/local/lib/node_modules/@openchamber/web
 RUN ROOMS_OUTPUT_DIR=/opt/packages python3 scripts/build.py
 CMD ["python3", "-u", "docker/test/web/start.py"]
