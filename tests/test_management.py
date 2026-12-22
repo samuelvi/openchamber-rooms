@@ -17,7 +17,7 @@ class ManagementTests(RoomsTestCase):
         path = self.server.config.database_path.with_name("future.db")
         db = sqlite3.connect(path)
         try:
-            db.execute("PRAGMA user_version=2")
+            db.execute("PRAGMA user_version=3")
         finally:
             db.close()
         original = path.read_bytes()
@@ -73,6 +73,27 @@ class ManagementTests(RoomsTestCase):
         self.assertEqual(self.share_room(), changed)
         with self.assertRaises(RoomsError):
             self.call("room1", "rooms.revoke", roomId=room["id"], username="room1")
+
+    def test_version_one_submission_stays_in_its_original_chat(self):
+        path = self.server.config.database_path.with_name("previous.db")
+        db = sqlite3.connect(path)
+        db.executescript(SCHEMA)
+        db.executescript("""
+            ALTER TABLE rooms ADD COLUMN name TEXT NOT NULL DEFAULT 'Test';
+            ALTER TABLE rooms ADD COLUMN session_title TEXT NOT NULL DEFAULT 'Original';
+            ALTER TABLE rooms ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+            INSERT INTO rooms VALUES ('r', 'main', 's', 'room1', 'active', 1, 'Test', 'Original', 1);
+            INSERT INTO members VALUES ('r', 'room1', 'owner', 1, 1);
+            INSERT INTO submissions VALUES ('r', 'n', 'room1', 'msg', 'text', 'accepted', 1, 1);
+            PRAGMA user_version=1;
+        """)
+        db.close()
+        store = Store(path)
+        self.addCleanup(store.process_lock.close)
+        self.addCleanup(store.db.close)
+        store.change_project("r", "room1", 1, "other", "s2", "Second")
+        self.assertEqual(store.room_and_submissions("r", "room1", "s")[1][0]["nonce"], "n")
+        self.assertEqual(store.room_and_submissions("r", "room1", "s2")[1], [])
 
     def test_delete_waits_for_dispatch_and_removes_only_local_data(self):
         room = self.share_room("user1")

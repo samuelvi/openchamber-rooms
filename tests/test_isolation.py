@@ -82,6 +82,74 @@ class IsolationTests(unittest.TestCase):
         for key, user in [("A", "user1"), ("B", "user2")]:
             self.assertEqual([p[2] for p in self.agents[key].prompts], [f"[{user}] {key}"])
 
+    def add_second_project(self):
+        self.agents["B"].by_id["B2"] = {**self.agents["B"].by_id["B"], "id": "B2", "title": "Shared B"}
+        room = self.call("owner", "rooms.get", roomId=self.rooms["A"])
+        args = {"roomId": room["id"], "revision": room["revision"], "projectId": "B", "sessionId": "B2"}
+        with self.assertRaises(RoomsError):
+            self.call("user1", "rooms.addProject", **args)
+        with self.assertRaises(RoomsError):
+            self.call("owner", "rooms.addProject", **(args | {"sessionId": "B"}))
+        return self.call("owner", "rooms.addProject", **args)
+
+    def test_multiple_projects_route_prompts_and_leases_independently(self):
+        self.start()
+        room = self.add_second_project()
+        self.assertEqual([p["projectId"] for p in room["projects"]], ["A", "B"])
+        args = {"roomId": room["id"], "projectId": "B", "sessionId": "B2"}
+        with self.assertRaises(RoomsError):
+            self.call("user1", "chat.send", roomId=room["id"], text="ambiguous", nonce="1")
+        self.call("user1", "chat.send", **args, text="second", nonce="2")
+        self.assertEqual(self.agents["B"].prompts[0][0], "B2")
+        self.assertFalse(self.agents["A"].prompts)
+        history = self.call("user1", "chat.history", roomId=room["id"], projectId="A")
+        self.assertEqual(history["submissions"], [])
+        self.assertEqual(len(self.call("user1", "chat.history", **args)["submissions"]), 1)
+        lease = self.call("user1", "specs.acquire", **args, path="note.md")
+        self.call("owner", "rooms.removeProject", roomId=room["id"], projectId="B", revision=room["revision"])
+        for op in ("specs.read", "specs.renew", "chat.history", "chat.send"):
+            with self.assertRaises(RoomsError) as denied:
+                self.call("user1", op, **args, path="note.md", **lease)
+            self.assertEqual(denied.exception.code, "FORBIDDEN")
+        self.assertTrue(self.call("user2", "specs.acquire", roomId=self.rooms["B"], projectId="B", path="note.md"))
+
+    def test_native_files_follow_union_until_last_grant_is_removed(self):
+        self.start()
+        def projects():
+            return [item["id"] for item in self.call("user1", "projects.list")]
+
+        args = {"projectId": "B", "path": "specs/note.md"}
+        self.assertEqual(projects(), ["A"])
+        with self.assertRaises(RoomsError):
+            self.call("user1", "files.read", **args)
+        room = self.add_second_project()
+        self.assertEqual(projects(), ["A", "B"])
+        self.call("owner", "rooms.invite", roomId=self.rooms["B"], username="user1")
+        self.call("owner", "rooms.revoke", roomId=self.rooms["B"], username="user1")
+        self.assertEqual(self.call("user1", "files.read", **args), "B")
+        self.call("owner", "rooms.removeProject", roomId=room["id"], projectId="A", revision=room["revision"])
+        self.assertEqual(projects(), ["B"])
+        self.assertEqual(self.call("user1", "rooms.get", roomId=room["id"])["sessionId"], "B2")
+        self.call("owner", "rooms.close", roomId=room["id"])
+        self.assertEqual(projects(), [])
+        for op in ("files.read", "files.list", "files.stat"):
+            with self.assertRaises(RoomsError) as denied:
+                self.call("user1", op, **args)
+            self.assertEqual(denied.exception.code, "FORBIDDEN")
+        self.call("owner", "rooms.reopen", roomId=room["id"])
+        self.assertEqual(projects(), [])
+
+    def test_native_paths_cannot_follow_links_or_cross_projects(self):
+        self.start()
+        a, b = self.config.session_directories.values()
+        (a / "alias").symlink_to(b)
+        (a / "copy").hardlink_to(b / "specs/note.md")
+        (a / ".secret").write_text("private")
+        self.assertEqual([e["name"] for e in self.call("user1", "files.list", projectId="A")], ["specs"])
+        for path in ["../B/specs/note.md", "/etc/passwd", "alias/specs/note.md", "copy", ".secret"]:
+            with self.subTest(path=path), self.assertRaises(RoomsError):
+                self.call("user1", "files.read", projectId="A", path=path)
+
     def test_session_move_and_outage_fail_closed(self):
         self.start()
         room = self.rooms["A"]

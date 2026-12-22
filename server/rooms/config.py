@@ -37,6 +37,7 @@ class Config:
     specs_suffix: str = DEFAULT_SPEC_SUFFIX
     session_directories: dict[str, Path] = field(default_factory=dict)
     agents: dict[str, Agent] = field(default_factory=dict)
+    labels: dict[str, str] = field(default_factory=dict)
 
 
 def load_config(path: Path) -> Config:
@@ -79,8 +80,13 @@ def load_config(path: Path) -> Config:
         password_file = local(raw["opencode_password_file"])
     roots = {}
     directories = {}
+    labels = {}
     for key, entry in projects.items():
         if isinstance(entry, dict):
+            label = entry.get("label", key)
+            if not isinstance(label, str) or not valid_field(label):
+                raise ValueError("invalid project label")
+            labels[key] = label
             directories[key] = local(entry.get("directory")).resolve()
             roots[key] = local(entry.get("specs")).resolve()
         else:
@@ -97,6 +103,7 @@ def load_config(path: Path) -> Config:
         projects=roots,
         session_directories=directories,
         agents=agents,
+        labels=labels,
         specs_suffix=str(raw.get("specs_suffix", DEFAULT_SPEC_SUFFIX)),
     )
 

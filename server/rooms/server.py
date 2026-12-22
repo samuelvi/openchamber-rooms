@@ -1,8 +1,10 @@
+import hashlib
 from pathlib import Path
 
 from . import transport
 from .config import Config, check_agents
 from .errors import RoomsError
+from .files import ProjectFiles
 from .limits import valid_field
 from .opencode import OpenCode, conversation
 from .specs import Specs
@@ -66,6 +68,7 @@ class RoomsServer:
             password = password_file.read_text(encoding="utf-8") if password_file is not None else None
             adapter = OpenCode(config.opencode_url, password)
         self.opencode = adapter
+        self.files = ProjectFiles(config.session_directories)
         self.store = Store(config.database_path, bindings)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
 
@@ -77,10 +80,36 @@ class RoomsServer:
         return self.opencode
 
     def serve(self):
+        if self.agents:
+            # Native OpenCode requires an existing working directory. No project data is mounted here.
+            base = self.config.socket_path.parent / "shared"
+            base.mkdir(mode=0o711, parents=True, exist_ok=True)
+            if base.is_symlink() or base.stat().st_mode & 0o022:
+                raise RoomsError("INVALID", "unsafe shared directory")
+            base.chmod(0o711)
+            for item in self._projects(self.config.owner):
+                path = base / item["handle"]
+                path.mkdir(mode=0o555, exist_ok=True)
+                if path.is_symlink() or not path.is_dir() or any(path.iterdir()):
+                    raise RoomsError("INVALID", "shared workspace must be an empty directory")
+                path.chmod(0o555)
         transport.serve(self.config.socket_path, self._connection)
 
     def _connection(self, connection):
         transport.handle_connection(connection, self.dispatch)
+
+    def _assigned(self, actor: str) -> set[str]:
+        if actor == self.config.owner:
+            return set(self.config.projects)
+        return self.store.assigned_projects(actor)
+
+    def _projects(self, actor: str) -> list[dict]:
+        return [{"id": key, "label": self.config.labels.get(key, key),
+                 "handle": hashlib.sha256(key.encode()).hexdigest()} for key in sorted(self._assigned(actor))]
+
+    def _authorize_project(self, actor: str, project: str):
+        if project not in self._assigned(actor):
+            raise RoomsError("FORBIDDEN", "no active room for this project")
 
     def dispatch(self, actor: str, request: dict):
         if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != PROTOCOL_VERSION:
@@ -100,15 +129,24 @@ class RoomsServer:
             return self.store.list_rooms(actor)
         if op == "rooms.get":
             return self.store.room(required(data, "roomId"), actor)
-        if op in {"projects.list", "sessions.list"} or op.startswith("rooms."):
+        if op == "projects.list":
+            return self._projects(actor)
+        if op in {"files.list", "files.stat", "files.read"}:
+            project = required(data, "projectId")
+            self._authorize_project(actor, project)
+            result = self.files.request(op, project, data.get("path", ""))
+            self._authorize_project(actor, project)
+            return result
+        if op == "sessions.list" or op.startswith("rooms."):
             if not owner:
                 raise RoomsError("FORBIDDEN", "configured owner required")
             return self._manage(op, data)
 
-        room = self.store.require_active(required(data, "roomId"), actor)
-        for field in ("projectId", "sessionId"):
-            if field in data and data[field] != room[field]:
-                raise RoomsError("FORBIDDEN", "request does not match the room")
+        project_id = required(data, "projectId") if "projectId" in data else None
+        session_id = required(data, "sessionId") if "sessionId" in data else None
+        room = self.store.require_active(required(data, "roomId"), actor, project_id, session_id)
+        if len(room["projects"]) > 1 and project_id is None:
+            raise RoomsError("INVALID", "choose a project in this room")
         if op.startswith("specs."):
             return self._spec(op, room, actor, data)
         if op.startswith("requests.") and not owner:
@@ -121,7 +159,7 @@ class RoomsServer:
             session = agent.session(room["sessionId"])
             if not self._eligible(project, session):
                 raise RoomsError("FORBIDDEN", "session is outside this project")
-            self.store.require_active(room["id"], actor)
+            self.store.require_active(room["id"], actor, project, room["sessionId"])
         if op.startswith("chat."):
             return self._chat(agent, op, room, actor, data)
         return self._agent_request(agent, op, room, actor, data)
@@ -148,7 +186,7 @@ class RoomsServer:
             if isinstance(item.get("id"), str) and self._eligible(project, item)
         ]
 
-    def _share(self, project: str, data: dict) -> dict:
+    def _share(self, project: str, data: dict, *, attach: bool = False) -> dict:
         session_id = required(data, "sessionId")
         try:
             session = self._agent(project).session(session_id)
@@ -159,18 +197,27 @@ class RoomsServer:
         if not self._eligible(project, session):
             raise RoomsError("FORBIDDEN", "Choose an active top-level chat in this project.")
         title = session_title(session)
+        if attach:
+            return self.store.change_project(required(data, "roomId"), self.config.owner,
+                                             data.get("revision", 0), project, session_id, title)
         name = room_name(data) if "name" in data else title
         return self.store.create_room(project, session_id, self.config.owner, name, title)
 
     def _manage(self, op: str, data: dict):
         owner = self.config.owner
-        if op == "projects.list":
-            return [{"id": key} for key in sorted(self.config.projects)]
-        if op in {"rooms.share", "sessions.list"}:
+        if op in {"rooms.share", "sessions.list", "rooms.addProject", "rooms.removeProject"}:
             project = required(data, "projectId")
             if project not in self.config.projects:
                 raise RoomsError("NOT_FOUND", "project not found")
-            return self._list_sessions(project) if op == "sessions.list" else self._share(project, data)
+            if op == "sessions.list":
+                sessions = self._list_sessions(project)
+                if data.get("unshared") is True:
+                    used = {p["sessionId"] for r in self.store.list_rooms(owner) for p in r["projects"]}
+                    return [item for item in sessions if item["id"] not in used]
+                return sessions
+            if op == "rooms.removeProject":
+                return self.store.change_project(required(data, "roomId"), owner, data.get("revision", 0), project)
+            return self._share(project, data, attach=op == "rooms.addProject")
 
         room_id = required(data, "roomId")
         if op == "rooms.update":
@@ -195,27 +242,27 @@ class RoomsServer:
         if op == "chat.history":
             messages = conversation(agent.messages(session_id))
             # Membership may have changed while waiting for OpenCode.
-            room, submissions = self.store.room_and_submissions(room_id, actor)
+            room, submissions = self.store.room_and_submissions(room_id, actor, session_id)
             return {"room": room, "messages": messages, "submissions": submissions}
 
         nonce = required(data, "nonce")
         if op == "chat.cancel":
-            return self.store.transition(room_id, actor, nonce, CANCELLED)
+            return self.store.transition(room_id, actor, nonce, CANCELLED, session_id)
         if op == "chat.confirm":
-            submission = self.store.submission_by_nonce(room_id, actor, nonce)
+            submission = self.store.submission_by_nonce(room_id, actor, nonce, session_id)
             if submission["actor"] != actor:
                 raise RoomsError("FORBIDDEN", "only the author can confirm")
             if submission["state"] != UNCERTAIN:
                 return submission
             if not agent.reconcile(session_id, submission["message_id"]):
                 raise RoomsError("INVALID", "delivery remains uncertain; no automatic resend")
-            return self.store.transition(room_id, actor, nonce, ACCEPTED)
+            return self.store.transition(room_id, actor, nonce, ACCEPTED, session_id)
         if op == "chat.send":
             return self._send(agent, room_id, session_id, actor, nonce, text_field(data))
         raise RoomsError("INVALID", "unknown chat operation")
 
     def _send(self, agent: OpenCode, room_id: str, session_id: str, actor: str, nonce: str, text: str) -> dict:
-        submission, claimed = self.store.claim_submission(room_id, actor, nonce, text)
+        submission, claimed = self.store.claim_submission(room_id, actor, nonce, text, session_id)
         if not claimed:
             return submission
         try:
@@ -224,14 +271,14 @@ class RoomsServer:
             self.store.finish_dispatch(room_id, nonce, UNCERTAIN)
             raise
         self.store.finish_dispatch(room_id, nonce, ACCEPTED)
-        return self.store.submission_by_nonce(room_id, actor, nonce)
+        return self.store.submission_by_nonce(room_id, actor, nonce, session_id)
 
     def _agent_request(self, agent: OpenCode, op: str, room: dict, actor: str, data: dict):
         session_id = room["sessionId"]
         if op in {"forms.list", "requests.list"}:
             fetch = agent.forms if op == "forms.list" else agent.permissions
             items = fetch(session_id)
-            self.store.require_active(room["id"], actor)
+            self.store.require_active(room["id"], actor, room["projectId"], session_id)
             return items
         if op == "forms.reply":
             if not isinstance(data.get("answer"), dict):
@@ -253,7 +300,7 @@ class RoomsServer:
         if op in {"specs.list", "specs.read"}:
             result = (self.specs.list(project) if op == "specs.list"
                       else self.specs.read(project, required(data, "path")))
-            self.store.require_active(room_id, actor)
+            self.store.require_active(room_id, actor, project, room["sessionId"])
             return result
         path = required(data, "path")
         if op == "specs.save":

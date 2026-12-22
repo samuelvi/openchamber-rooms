@@ -60,6 +60,11 @@ CREATE INDEX IF NOT EXISTS active_members ON members(username, room_id) WHERE ac
 CREATE TABLE IF NOT EXISTS project_bindings (
   project_id TEXT PRIMARY KEY, directory TEXT NOT NULL, specs TEXT NOT NULL, endpoint TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS additional_projects (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL, session_id TEXT NOT NULL UNIQUE, session_title TEXT NOT NULL,
+  PRIMARY KEY(room_id, project_id)
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL,
   action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL,
@@ -103,9 +108,12 @@ class Store:
             if self.db.execute("SELECT 1 FROM project_bindings LIMIT 1").fetchone():
                 raise RoomsError("INVALID", "this database requires dedicated project agents")
             return
-        for row in self.db.execute("""
+        projects = "SELECT project_id FROM rooms"
+        if "additional_projects" in tables:
+            projects += " UNION SELECT project_id FROM additional_projects"
+        for row in self.db.execute(f"""
             SELECT DISTINCT r.project_id, b.directory, b.specs, b.endpoint
-            FROM rooms r LEFT JOIN project_bindings b ON b.project_id=r.project_id
+            FROM ({projects}) r LEFT JOIN project_bindings b ON b.project_id=r.project_id
         """):
             if bindings.get(row[0]) != tuple(row[1:]):
                 raise RoomsError("INVALID", "project binding changed or missing; use a fresh Rooms database")
@@ -113,7 +121,7 @@ class Store:
     def _initialize(self, bindings: dict[str, tuple[str, str, str]] | None) -> None:
         # Even enabling WAL in SCHEMA modifies the database on disk.
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 1:
+        if version > 2:
             raise RoomsError("INVALID", "database requires a newer Rooms server")
         self._check_bindings(bindings)
         self.db.executescript(SCHEMA)
@@ -125,6 +133,14 @@ class Store:
                 ALTER TABLE rooms ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
                 UPDATE rooms SET name=project_id || ' · ' || session_id, session_title=session_id;
                 PRAGMA user_version=1;
+                COMMIT;
+            """)
+        if version < 2:
+            self.db.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE submissions ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
+                UPDATE submissions SET session_id=(SELECT session_id FROM rooms WHERE id=submissions.room_id);
+                PRAGMA user_version=2;
                 COMMIT;
             """)
         if bindings is not None:
@@ -145,7 +161,9 @@ class Store:
         room_id = "room_" + uuid.uuid4().hex
         with self.lock, self.db:
             existing = self.db.execute(
-                "SELECT id, project_id, state FROM rooms WHERE session_id=?", (session_id,)
+                """SELECT id, project_id, state FROM rooms WHERE session_id=?
+                   UNION ALL SELECT r.id, a.project_id, r.state FROM additional_projects a
+                   JOIN rooms r ON r.id=a.room_id WHERE a.session_id=?""", (session_id, session_id)
             ).fetchone()
             if existing:
                 if existing["project_id"] != project_id:
@@ -165,8 +183,7 @@ class Store:
             self._audit(owner, "room.share", room_id)
         return self.room(room_id, owner)
 
-    @staticmethod
-    def _rooms(rows: sqlite3.Cursor) -> list[dict]:
+    def _rooms(self, rows: sqlite3.Cursor) -> list[dict]:
         rooms: dict[str, dict] = {}
         for row in rows:
             room_id = row["id"]
@@ -178,6 +195,12 @@ class Store:
                     "role": row["viewer_role"], "members": [],
                 }
             rooms[room_id]["members"].append({"username": row["username"], "role": row["role"]})
+        for room in rooms.values():
+            room["projects"] = [{key: room[key] for key in ("projectId", "sessionId", "sessionTitle")}]
+            room["projects"].extend(dict(item) for item in self.db.execute(
+                """SELECT project_id AS projectId, session_id AS sessionId, session_title AS sessionTitle
+                   FROM additional_projects WHERE room_id=? ORDER BY project_id""", (room["id"],)
+            ))
         return list(rooms.values())
 
     @locked
@@ -195,22 +218,76 @@ class Store:
         rows = self.db.execute(VISIBLE_ROOMS + "ORDER BY r.created_at DESC, r.id, m.username", (actor,))
         return self._rooms(rows)
 
+    @locked
+    def assigned_projects(self, actor: str) -> set[str]:
+        rows = self.db.execute("""
+            WITH active AS (
+                SELECT r.id, r.project_id FROM rooms r JOIN members m ON r.id=m.room_id
+                WHERE r.state='active' AND m.username=? AND m.active=1
+            )
+            SELECT project_id FROM active
+            UNION SELECT p.project_id FROM additional_projects p JOIN active a ON a.id=p.room_id
+        """, (actor,))
+        return {row[0] for row in rows}
+
     def require_owner(self, room_id: str, actor: str) -> dict:
         room = self.room(room_id, actor)
         if room["role"] != "owner":
             raise RoomsError("FORBIDDEN", "owner role required")
         return room
 
-    def require_active(self, room_id: str, actor: str) -> dict:
+    def require_active(self, room_id: str, actor: str, project: str | None = None, session: str | None = None) -> dict:
         room = self.room(room_id, actor)
         if room["state"] != "active":
             raise RoomsError("INVALID", "room is closed")
+        if project is not None or session is not None:
+            for target in room["projects"]:
+                if ((project is None or project == target["projectId"])
+                        and (session is None or session == target["sessionId"])):
+                    return room | target
+            raise RoomsError("FORBIDDEN", "project or session is not part of this room")
         return room
 
-    def _check_revision(self, room_id: str, actor: str, revision: int):
+    def change_project(self, room_id: str, actor: str, revision: int, project: str,
+                       session: str | None = None, title: str = "") -> dict:
+        with self.lock, self.db:
+            room = self._check_revision(room_id, actor, revision)
+            if room["state"] != "active":
+                raise RoomsError("INVALID", "room is closed")
+            targets = {item["projectId"]: item for item in room["projects"]}
+            if session is not None:
+                used = self.db.execute("""SELECT 1 FROM rooms WHERE session_id=?
+                    UNION ALL SELECT 1 FROM additional_projects WHERE session_id=?""", (session, session)).fetchone()
+                if project in targets or used:
+                    raise RoomsError("INVALID", "Choose another project and an unshared session.")
+                self.db.execute("INSERT INTO additional_projects VALUES(?,?,?,?)", (room_id, project, session, title))
+                action = "project.add"
+            else:
+                if project not in targets or len(targets) == 1:
+                    raise RoomsError("INVALID", "Keep at least one project in the room.")
+                session_id = targets[project]["sessionId"]
+                if self.db.execute("SELECT 1 FROM submissions WHERE room_id=? AND session_id=? AND state=?",
+                                   (room_id, session_id, DISPATCHING)).fetchone():
+                    raise RoomsError("BUSY", "A message is being sent. Try again shortly.")
+                self.db.execute("DELETE FROM leases WHERE room_id=? AND project_id=?", (room_id, project))
+                self.db.execute("DELETE FROM submissions WHERE room_id=? AND session_id=?", (room_id, session_id))
+                remove = project
+                if project == room["projectId"]:
+                    replacement = room["projects"][1]
+                    remove = replacement["projectId"]
+                    self.db.execute("UPDATE rooms SET project_id=?, session_id=?, session_title=? WHERE id=?",
+                                    (remove, replacement["sessionId"], replacement["sessionTitle"], room_id))
+                self.db.execute("DELETE FROM additional_projects WHERE room_id=? AND project_id=?", (room_id, remove))
+                action = "project.remove"
+            self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
+            self._audit(actor, action, f"{room_id}:{project}")
+            return self.room(room_id, actor)
+
+    def _check_revision(self, room_id: str, actor: str, revision: int) -> dict:
         room = self.require_owner(room_id, actor)
         if type(revision) is not int or room["revision"] != revision:
             raise RoomsError("STALE_VERSION", "Room changed. Refresh and try again.")
+        return room
 
     def rename_room(self, room_id: str, actor: str, revision: int, name: str) -> dict:
         with self.lock, self.db:
@@ -299,13 +376,13 @@ class Store:
             raise RoomsError("NOT_FOUND", "submission not found")
         return submission
 
-    def _prepare_submission(self, room_id: str, actor: str, nonce: str, text: str) -> dict:
-        self.require_active(room_id, actor)
+    def _prepare_submission(self, room_id: str, actor: str, nonce: str, text: str, session: str | None = None) -> dict:
+        target = self.require_active(room_id, actor, session=session)
         if not text.strip() or len(text.encode()) > MAX_PROMPT_BYTES:
             raise RoomsError("INVALID", f"message must be non-empty and <= {MAX_PROMPT_BYTES // KIB} KiB")
         current = self._find_submission(room_id, nonce)
         if current:
-            if current["actor"] != actor:
+            if current["actor"] != actor or current["session_id"] != target["sessionId"]:
                 raise RoomsError("FORBIDDEN", "nonce belongs to another author")
             if current["text"] != text:
                 raise RoomsError("INVALID", "nonce already used with different text")
@@ -313,36 +390,37 @@ class Store:
         message_id = "msg_" + uuid.uuid4().hex
         now = time.time()
         self.db.execute(
-            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?)",
-            (room_id, nonce, actor, message_id, text, PENDING, now, now),
+            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?,?)",
+            (room_id, nonce, actor, message_id, text, PENDING, now, now, target["sessionId"]),
         )
         self._audit(actor, "chat.send", room_id)
         return self._require_submission(room_id, nonce)
 
     @locked
-    def room_and_submissions(self, room_id: str, actor: str) -> tuple[dict, list[dict]]:
-        room = self.require_active(room_id, actor)
+    def room_and_submissions(self, room_id: str, actor: str, session: str | None = None) -> tuple[dict, list[dict]]:
+        room = self.require_active(room_id, actor, session=session)
         rows = self.db.execute(
-            "SELECT * FROM submissions WHERE room_id=? AND actor=? ORDER BY created_at DESC LIMIT ?",
-            (room_id, actor, RECENT_SUBMISSION_LIMIT),
+            "SELECT * FROM submissions WHERE room_id=? AND actor=? AND session_id=? ORDER BY created_at DESC LIMIT ?",
+            (room_id, actor, room["sessionId"], RECENT_SUBMISSION_LIMIT),
         ).fetchall()
         return room, [dict(row) for row in reversed(rows)]
 
-    def claim_submission(self, room_id: str, actor: str, nonce: str, text: str) -> tuple[dict, bool]:
+    def claim_submission(self, room_id: str, actor: str, nonce: str, text: str,
+                         session: str | None = None) -> tuple[dict, bool]:
         """Only the caller that moves a pending submission to dispatching may send it."""
         # A crash before dispatch must not leave a pending nonce with no sender.
         with self.lock, self.db:
-            row = self._prepare_submission(room_id, actor, nonce, text)
+            row = self._prepare_submission(room_id, actor, nonce, text, session)
             if row["state"] == CANCELLED:
                 raise RoomsError("INVALID", "submission was cancelled")
             if row["state"] != PENDING:
                 return row, False
             return self._transition(row, DISPATCHING), True
 
-    def transition(self, room_id: str, actor: str, nonce: str, state: str) -> dict:
+    def transition(self, room_id: str, actor: str, nonce: str, state: str, session: str | None = None) -> dict:
         with self.lock, self.db:
             room = self.require_active(room_id, actor)
-            row = self._require_submission(room_id, nonce)
+            row = self.submission_by_nonce(room_id, actor, nonce, session)
             if row["actor"] != actor and not (room["role"] == "owner" and state == CANCELLED):
                 raise RoomsError("FORBIDDEN", "only the author can confirm this submission")
             return self._transition(row, state)
@@ -370,9 +448,12 @@ class Store:
             )
 
     @locked
-    def submission_by_nonce(self, room_id: str, actor: str, nonce: str) -> dict:
+    def submission_by_nonce(self, room_id: str, actor: str, nonce: str, session: str | None = None) -> dict:
         self.require_active(room_id, actor)
-        return self._require_submission(room_id, nonce)
+        row = self._require_submission(room_id, nonce)
+        if session is not None and row["session_id"] != session:
+            raise RoomsError("FORBIDDEN", "submission belongs to another session")
+        return row
 
     def _extend_lease(self, lease: sqlite3.Row, expires_at: float) -> dict:
         self.db.execute(
@@ -383,7 +464,7 @@ class Store:
 
     def acquire_lease(self, project_id, path, room_id, actor, ttl=LEASE_TTL_SECONDS):
         with self.lock, self.db:
-            self.require_active(room_id, actor)
+            self.require_active(room_id, actor, project_id)
             now = time.time()
             expires_at = now + ttl
             current = self.db.execute(
@@ -411,7 +492,7 @@ class Store:
 
     @locked
     def get_lease(self, project_id, path, room_id, actor, token):
-        self.require_active(room_id, actor)
+        self.require_active(room_id, actor, project_id)
         row = self.db.execute(
             "SELECT * FROM leases WHERE project_id=? AND path=? AND room_id=? "
             "AND username=? AND token=?", (project_id, path, room_id, actor, token)

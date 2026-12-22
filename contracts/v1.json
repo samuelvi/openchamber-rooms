@@ -5,10 +5,15 @@
   "maxBytes": 2097152,
   "operations": {
     "me": "read identity derived from Unix peer credentials",
-    "projects.list": "owner only: configured project IDs",
-    "sessions.list": "owner only: eligible chat IDs and titles for projectId, up to 250 recent sessions",
+    "projects.list": "id, label and virtual folder handle; all projects for the owner, union of active room grants for members",
+    "files.list": "list visible project entries by projectId and relative path; empty path lists the root",
+    "files.stat": "metadata for an authorized project entry",
+    "files.read": "read an authorized UTF-8 project file of at most 256 KiB",
+    "sessions.list": "owner only: eligible chats for projectId, up to 250; unshared=true excludes attached sessions",
     "rooms.list": "list rooms for authenticated peer",
     "rooms.share": "owner: projectId, sessionId and optional name; existing rooms retain their name",
+    "rooms.addProject": "owner: roomId, revision, projectId and unused sessionId; grants access to all current members",
+    "rooms.removeProject": "owner: roomId, revision and projectId; at least one project must remain",
     "rooms.update": "owner: roomId, revision and name (1–100 printable characters); returns the updated room",
     "rooms.delete": "owner: roomId and revision; deletes local room data, returning deleted: roomId",
     "rooms.get": "read one authorized room",
@@ -31,5 +36,6 @@
     "specs.save": "compare-and-swap atomic save",
     "specs.release": "release a lease"
   },
+  "targets": "rooms include projects [{projectId, sessionId, sessionTitle}]. Send roomId, projectId and sessionId for chat, forms and permissions. projectId is required in multi-project rooms. Specs always require projectId.",
   "errors": ["FORBIDDEN", "NOT_FOUND", "BUSY", "LOCKED", "STALE_VERSION", "ALREADY_RESOLVED", "OFFLINE", "INVALID"]
 }
