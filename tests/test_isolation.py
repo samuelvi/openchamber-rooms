@@ -222,6 +222,21 @@ class IsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dedicated"):
             load_config(self.path)
 
+    def test_owner_only_proxy_cannot_be_used_to_invite_members(self):
+        config = replace(self.config, members=(), agents={}, opencode_url="http://127.0.0.1:3101")
+        with patch("rooms.server.OpenCode", return_value=self.agents["A"]) as connect:
+            self.server = RoomsServer(config)
+        self.addCleanup(self.server.store.process_lock.close)
+        self.addCleanup(self.server.store.db.close)
+        connect.assert_called_once_with(config.opencode_url, None)
+        room = self.call("owner", "rooms.share", projectId="A", sessionId="A")
+        self.assertEqual(self.call("owner", "rooms.list"), [room])
+        with self.assertRaises(RoomsError) as error:
+            self.call("owner", "rooms.invite", roomId=room["id"], username="user1")
+        self.assertEqual(error.exception.code, "FORBIDDEN")
+        with self.assertRaises(RoomsError):
+            self.call("user1", "projects.list")
+
     def test_cannot_reuse_invitations_on_different_agent_or_unbound_database(self):
         self.start()
         self.server.store.db.close()
