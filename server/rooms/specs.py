@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .config import DEFAULT_SPEC_SUFFIX
 from .errors import RoomsError
+from .files import visible_name
 from .limits import KIB, MAX_SPEC_BYTES
 from .storage import Store
 
@@ -47,7 +48,7 @@ class Specs:
     def path(self, project: str, relative: str) -> Path:
         root = self.root(project)
         name = Path(relative)
-        if name.parent != Path(".") or name.suffix != self.suffix:
+        if name.parent != Path(".") or not visible_name(name.name) or name.suffix != self.suffix:
             raise RoomsError("INVALID", "only direct Markdown files are supported")
         candidate = root / name
         if candidate.is_symlink():
@@ -80,7 +81,7 @@ class Specs:
         specs = []
         with self._directory(project) as directory:
             for name in sorted(os.listdir(directory)):
-                if Path(name).suffix != self.suffix:
+                if not visible_name(name) or Path(name).suffix != self.suffix:
                     continue
                 try:
                     info = os.stat(name, dir_fd=directory, follow_symlinks=False)

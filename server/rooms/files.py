@@ -8,8 +8,8 @@ from .errors import RoomsError
 from .limits import MAX_SPEC_BYTES
 
 
-def _visible(name: str) -> bool:
-    return bool(name) and not name.startswith(".") and "\\" not in name and "\0" not in name
+def visible_name(name: str) -> bool:
+    return bool(name) and not name.startswith(".") and "\\" not in name and name.isprintable()
 
 
 class ProjectFiles:
@@ -20,7 +20,7 @@ class ProjectFiles:
     @contextmanager
     def _open(self, project: str, relative: str):
         parts = relative.split("/") if relative else []
-        if len(parts) > 64 or not all(_visible(part) for part in parts):
+        if len(parts) > 64 or not all(visible_name(part) for part in parts):
             raise RoomsError("FORBIDDEN", "invalid project path")
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         root = self.roots[project]
@@ -57,7 +57,7 @@ class ProjectFiles:
                 if op == "files.list" and entry["isDirectory"]:
                     entries = []
                     for name in sorted(os.listdir(fd)):
-                        if not _visible(name):
+                        if not visible_name(name):
                             continue
                         try:
                             info = os.stat(name, dir_fd=fd, follow_symlinks=False)

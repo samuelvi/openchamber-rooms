@@ -180,6 +180,19 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(len(self.agents["B"].prompts), 1)
         self.assertFalse(self.agents["A"].prompts)
 
+    def test_specs_and_native_files_hide_the_same_entries(self):
+        self.start()
+        args = {"roomId": self.rooms["A"], "projectId": "A"}
+        for name in (".draft.md", "bad\nname.md", "bad\\name.md"):
+            (self.config.projects["A"] / name).write_text("private")
+            for op in ("specs.read", "specs.acquire", "files.read"):
+                path = "specs/" + name if op == "files.read" else name
+                with self.subTest(op=op, path=path), self.assertRaises(RoomsError):
+                    self.call("user1", op, path=path, **args)
+        for op, path in [("specs.list", ""), ("files.list", "specs")]:
+            items = self.call("user1", op, path=path, **args)
+            self.assertEqual([item["name"] for item in items], ["note.md"])
+
     def test_disallow_linked_specs_and_replaced_root(self):
         self.start()
         a, b = self.config.projects.values()

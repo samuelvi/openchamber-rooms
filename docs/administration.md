@@ -168,7 +168,9 @@ real repository. The Web adapter runs in the member process and obtains permissi
 
 After a reload, **Projects** includes the union of active room assignments alongside personal projects. The
 **Files** panel reads current UTF-8 files up to 256 KiB. Hidden entries, links, special files and other devices
-are excluded. A browser can retain previously displayed content. Access checks apply to every new request.
+are excluded. Both Files and Specs skip names starting with a dot or containing non-printable characters or
+backslashes. These filters do not restrict the agent's own filesystem access. A browser can retain previously
+displayed content. Access checks apply to every new request.
 Use Rooms for shared changes and agent prompts. Personal sessions, terminal, Git and native saves operate
 outside the shared repository. Removing this integration restores the standard sidebar without changing rooms.
 
