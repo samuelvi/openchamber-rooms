@@ -45,14 +45,13 @@ def text_field(data: dict) -> str:
 
 
 class RoomsServer:
-    def __init__(self, config: Config, adapter=None):
+    def __init__(self, config: Config):
         self.config = config
-        self.agents: dict[str, OpenCode] = {}
+        problems = check_agents(config)
+        if problems:
+            raise RoomsError("INVALID", "; ".join(problems))
         bindings = None
         if config.agents:
-            problems = check_agents(config)
-            if problems:
-                raise RoomsError("INVALID", "; ".join(problems))
             self.agents = {
                 key: OpenCode(agent.socket_path, agent.password_file.read_text(encoding="utf-8"))
                 for key, agent in config.agents.items()
@@ -61,26 +60,16 @@ class RoomsServer:
                 key: (str(config.session_directories[key]), str(config.projects[key]), str(agent.socket_path))
                 for key, agent in config.agents.items()
             }
-        elif adapter is None:
-            if config.members:
-                raise RoomsError("INVALID", "collaboration requires a dedicated OpenCode per project")
+        else:
             password_file = config.opencode_password_file
             password = password_file.read_text(encoding="utf-8") if password_file is not None else None
-            adapter = OpenCode(config.opencode_url, password)
-        self.opencode = adapter
+            self.agents = dict.fromkeys(config.projects, OpenCode(config.opencode_url, password))
         self.files = ProjectFiles(config.session_directories)
         self.store = Store(config.database_path, bindings)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
 
-    def _agent(self, project: str) -> OpenCode:
-        if self.config.agents:
-            if project not in self.agents:
-                raise RoomsError("FORBIDDEN", "project has no isolated agent")
-            return self.agents[project]
-        return self.opencode
-
     def serve(self):
-        if self.agents:
+        if self.config.agents:
             # Native OpenCode requires an existing working directory. No project data is mounted here.
             base = self.config.socket_path.parent / "shared"
             base.mkdir(mode=0o711, parents=True, exist_ok=True)
@@ -154,8 +143,10 @@ class RoomsServer:
                 return []
             raise RoomsError("FORBIDDEN", "only the owner can decide agent permissions")
         project = room["projectId"]
-        agent = self._agent(project)
-        if self.agents:
+        if project not in self.agents:
+            raise RoomsError("FORBIDDEN", "project has no configured agent")
+        agent = self.agents[project]
+        if self.config.agents:
             session = agent.session(room["sessionId"])
             if not self._eligible(project, session):
                 raise RoomsError("FORBIDDEN", "session is outside this project")
@@ -169,7 +160,7 @@ class RoomsServer:
         directory = location.get("directory")
         if not isinstance(directory, str) or not Path(directory).is_absolute():
             return False
-        root = Path(directory) if self.agents else Path(directory).resolve()
+        root = Path(directory) if self.config.agents else Path(directory).resolve()
         expected = self.config.session_directories.get(project)
         return (not session.get("parentID") and not location.get("workspaceID")
                 and (session.get("time") or {}).get("archived") is None
@@ -182,16 +173,16 @@ class RoomsServer:
             raise RoomsError("INVALID", "Configure the project directory or use Share in Rooms on a chat.")
         return [
             {"id": item["id"], "title": session_title(item)}
-            for item in self._agent(project).sessions(str(directory))
+            for item in self.agents[project].sessions(str(directory))
             if isinstance(item.get("id"), str) and self._eligible(project, item)
         ]
 
     def _share(self, project: str, data: dict, *, attach: bool = False) -> dict:
         session_id = required(data, "sessionId")
         try:
-            session = self._agent(project).session(session_id)
+            session = self.agents[project].session(session_id)
         except RoomsError as error:
-            if not self.agents or error.code != "NOT_FOUND":
+            if not self.config.agents or error.code != "NOT_FOUND":
                 raise
             raise RoomsError("NOT_FOUND", "Choose an active top-level chat in this project.") from None
         if not self._eligible(project, session):

@@ -127,8 +127,7 @@ class ManagementTests(RoomsTestCase):
 
     def test_selector_uses_exact_directory_and_rechecks_at_share(self):
         root = self.server.config.projects["main"].resolve()
-        self.server.config.session_directories["main"] = root
-        adapter = self.server.opencode
+        adapter = self.upstream
         session = adapter.by_id["ses_a"]
         invalid: list[dict] = [{"location": {"directory": str(root.parent)}}, {"time": {"archived": 1}},
                    {"parentID": "ses_parent"}, {"location": {"directory": str(root), "workspaceID": "w"}}]

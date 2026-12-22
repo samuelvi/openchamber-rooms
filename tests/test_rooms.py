@@ -1,11 +1,13 @@
+import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
-from rooms.config import Config
+from rooms.config import Agent, Config
 from rooms.errors import RoomsError
 from rooms.server import RoomsServer
 
@@ -33,27 +35,36 @@ class FakeOpenCode:
         self.prompts.append((session_id, message_id, text))
 
 
+def project_server(case, root, owner, members):
+    project = root / "main"
+    project.mkdir(mode=0o700)
+    endpoint = root / "agent.sock"
+    case.enterContext(socket.socket(socket.AF_UNIX)).bind(str(endpoint))
+    endpoint.chmod(0o600)
+    password = root / "agent.password"
+    password.write_text("test-only")
+    password.chmod(0o600)
+    config = Config(
+        socket_path=root / "rooms.sock", database_path=root / "rooms.sqlite3",
+        opencode_url="", opencode_password_file=None, owner=owner, members=members,
+        projects={"main": project}, session_directories={"main": project},
+        agents={"main": Agent(endpoint, password)},
+    )
+    upstream = FakeOpenCode()
+    upstream.by_id["ses_a"]["location"] = {"directory": str(project)}
+    with patch("rooms.server.OpenCode", return_value=upstream):
+        return RoomsServer(config), upstream
+
+
 class RoomsTestCase(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        root = Path(self.temp.name)
-        (root / "one.md").write_text("# One\n", encoding="utf-8")
-        config = Config(
-            socket_path=root / "rooms.sock",
-            database_path=root / "rooms.sqlite3",
-            opencode_url="http://127.0.0.1:4096",
-            opencode_password_file=root / "opencode.password",
-            owner="room1",
-            members=("user1", "user2"),
-            projects={"main": root},
-        )
-        self.server = RoomsServer(config, FakeOpenCode())
-        self.server.opencode.by_id["ses_a"]["location"] = {"directory": str(root)}
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.server, self.upstream = project_server(self, root, "room1", ("user1", "user2"))
+        (root / "main/one.md").write_text("# One\n", encoding="utf-8")
 
     def tearDown(self):
         self.server.store.db.close()
         self.server.store.process_lock.close()
-        self.temp.cleanup()
 
     def call(self, actor, op, **input):
         return self.server.dispatch(actor, {"v": 1, "requestId": "r", "op": op, "input": input})
@@ -86,12 +97,12 @@ class RoomsTests(RoomsTestCase):
         again = self.call("user1", "chat.send", **args, text="hello")
         self.assertEqual(first, again)
         self.assertEqual(first["state"], "accepted")
-        self.assertEqual(first["message_id"], self.server.opencode.prompts[0][1])
+        self.assertEqual(first["message_id"], self.upstream.prompts[0][1])
         for actor, text, code in [("user1", "different", "INVALID"), ("room1", "hello", "FORBIDDEN")]:
             with self.subTest(actor=actor), self.assertRaises(RoomsError) as error:
                 self.call(actor, "chat.send", **args, text=text)
             self.assertEqual(error.exception.code, code)
-        self.assertEqual(len(self.server.opencode.prompts), 1)
+        self.assertEqual(len(self.upstream.prompts), 1)
 
     def test_message_limit_counts_utf8_bytes(self):
         room = self.share_room()
@@ -100,7 +111,7 @@ class RoomsTests(RoomsTestCase):
         with self.assertRaises(RoomsError) as error:
             self.call("room1", "chat.send", roomId=room["id"], nonce="large", text=text + "a")
         self.assertEqual(error.exception.code, "INVALID")
-        self.assertEqual(len(self.server.opencode.prompts), 1)
+        self.assertEqual(len(self.upstream.prompts), 1)
 
     def test_submission_permissions_and_terminal_states(self):
         room = self.share_room("user1", "user2")

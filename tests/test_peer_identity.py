@@ -10,10 +10,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
-from rooms.config import Config
 from rooms.identity import peer_identity
-from rooms.server import RoomsServer
-from tests.test_rooms import FakeOpenCode
+from tests.test_rooms import project_server
 
 
 @unittest.skipUnless(os.geteuid() == 0 and hasattr(socket, "SO_PEERCRED"),
@@ -23,12 +21,9 @@ class PeerIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             root.chmod(0o711)
-            path = root / "rooms.sock"
-            config = Config(path, root / "rooms.db", "http://localhost", root / "opencode.password", "root",
-                            ("daemon", "nobody"), {"main": root})
-            upstream = FakeOpenCode()
-            upstream.by_id["ses_a"]["location"] = {"directory": folder}
-            server = RoomsServer(config, upstream)
+            server, upstream = project_server(self, root, "root", ("daemon", "nobody"))
+            config = server.config
+            path = config.socket_path
             self.addCleanup(server.store.process_lock.close)
             self.addCleanup(server.store.db.close)
             with socket.socket(socket.AF_UNIX) as listener:

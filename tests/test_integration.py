@@ -69,7 +69,7 @@ class ConsistencyTests(RoomsTestCase):
         def revoke_while_sending(*args):
             self.call("room1", "rooms.revoke", roomId=room["id"], username="user1")
 
-        self.server.opencode.prompt = revoke_while_sending
+        self.upstream.prompt = revoke_while_sending
         with self.assertRaises(RoomsError):
             self.call("user1", "chat.send", roomId=room["id"], nonce="revoke", text="hello")
         saved = self.server.store.submission_by_nonce(room["id"], "room1", "revoke")
@@ -106,7 +106,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(error.exception.code, "BUSY")
 
     def test_project_must_belong_to_session_directory(self):
-        self.server.opencode.by_id["ses_a"]["location"] = {"directory": "/unrelated"}
+        self.upstream.by_id["ses_a"]["location"] = {"directory": "/unrelated"}
         with self.assertRaises(RoomsError):
             self.share_room()
 
@@ -116,13 +116,13 @@ class ConsistencyTests(RoomsTestCase):
         store = self.server.store
         with patch.object(store, "_transition", side_effect=InterruptedError), self.assertRaises(InterruptedError):
             self.call("room1", "chat.send", **args, text="hello")
-        self.assertFalse(self.server.opencode.prompts)
+        self.assertFalse(self.upstream.prompts)
         with self.assertRaises(RoomsError) as error:
             self.call("room1", "chat.confirm", **args)
         self.assertEqual(error.exception.code, "NOT_FOUND")
         result = self.call("room1", "chat.send", **args, text="hello")
         self.assertEqual(result["state"], "accepted")
-        self.assertEqual(len(self.server.opencode.prompts), 1)
+        self.assertEqual(len(self.upstream.prompts), 1)
         self.assertEqual(store.db.execute("SELECT COUNT(*) FROM audit WHERE action='chat.send'").fetchone()[0], 1)
 
     def test_restart_marks_inflight_delivery_uncertain(self):
@@ -132,7 +132,7 @@ class ConsistencyTests(RoomsTestCase):
         self.assertEqual(submission["state"], "dispatching")
         self.server.store.db.close()
         self.server.store.process_lock.close()
-        self.server = RoomsServer(self.server.config, self.server.opencode)
+        self.server = RoomsServer(self.server.config)
         result = self.server.store.submission_by_nonce(room["id"], "room1", "restart")
         self.assertEqual(result["state"], "uncertain")
         self.assertEqual(result["message_id"], submission["message_id"])
@@ -158,7 +158,7 @@ class ConsistencyTests(RoomsTestCase):
             return [{"id": "private", "type": "user", "text": "private"}]
 
         for op, method in [("forms.list", "forms"), ("chat.history", "messages")]:
-            with self.subTest(op=op), patch.object(self.server.opencode, method, delayed_response, create=True):
+            with self.subTest(op=op), patch.object(self.upstream, method, delayed_response, create=True):
                 self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
                 with self.assertRaises(RoomsError) as error:
                     self.call("user1", op, roomId=room["id"])
@@ -166,7 +166,7 @@ class ConsistencyTests(RoomsTestCase):
 
     def test_only_the_owner_can_review_agent_permissions(self):
         args = {"roomId": self.share_room("user1")["id"]}
-        with patch.object(self.server.opencode, "permissions", create=True, return_value=[{"id": "p"}]) as fetch:
+        with patch.object(self.upstream, "permissions", create=True, return_value=[{"id": "p"}]) as fetch:
             self.assertEqual(self.call("user1", "requests.list", **args), [])
             fetch.assert_not_called()
             self.assertEqual(self.call("room1", "requests.list", **args), [{"id": "p"}])
@@ -177,10 +177,10 @@ class ConsistencyTests(RoomsTestCase):
     def test_reconciliation_is_repeatable_and_never_resends(self):
         room = self.share_room()
         args = {"roomId": room["id"], "nonce": "nonce"}
-        with patch.object(self.server.opencode, "prompt", side_effect=RoomsError("OFFLINE")) as send:
+        with patch.object(self.upstream, "prompt", side_effect=RoomsError("OFFLINE")) as send:
             with self.assertRaises(RoomsError):
                 self.call("room1", "chat.send", text="Hello", **args)
-            with patch.object(self.server.opencode, "reconcile", create=True, side_effect=[False, True]) as lookup:
+            with patch.object(self.upstream, "reconcile", create=True, side_effect=[False, True]) as lookup:
                 with self.assertRaises(RoomsError):
                     self.call("room1", "chat.confirm", **args)
                 for _ in range(2):
@@ -190,7 +190,7 @@ class ConsistencyTests(RoomsTestCase):
 
     def test_history_contains_only_chat_and_does_not_repeat_all_submissions(self):
         room = self.share_room()
-        self.server.opencode.messages = lambda session: [
+        self.upstream.messages = lambda session: [
             {"type": "synthetic", "text": "internal"},
             {"role": "user", "text": "untyped message"},
             {"role": "assistant", "content": [{"type": "text", "text": "untyped reply"}]},
@@ -251,7 +251,7 @@ class ConsistencyTests(RoomsTestCase):
             with self.assertRaises(RoomsError) as error:
                 self.server.dispatch("room1", {"v": 1, "requestId": "x", "op": "chat.send", "input": invalid})
             self.assertEqual(error.exception.code, "INVALID")
-        self.assertFalse(self.server.opencode.prompts)
+        self.assertFalse(self.upstream.prompts)
 
     def test_share_reopen_and_revocation(self):
         room = self.share_room()
@@ -267,7 +267,7 @@ class ConsistencyTests(RoomsTestCase):
 
     def test_concurrent_send_claims_once(self):
         room = self.share_room()
-        original = self.server.opencode.prompt
+        original = self.upstream.prompt
         entered, release = threading.Event(), threading.Event()
 
         def delayed(*args):
@@ -275,7 +275,7 @@ class ConsistencyTests(RoomsTestCase):
             release.wait(5)
             original(*args)
 
-        self.server.opencode.prompt = delayed
+        self.upstream.prompt = delayed
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             first = pool.submit(self.call, "room1", "chat.send",
                                 roomId=room["id"], nonce="same", text="Hello")
@@ -287,7 +287,7 @@ class ConsistencyTests(RoomsTestCase):
             finally:
                 release.set()
             self.assertEqual(first.result()["state"], "accepted")
-        self.assertEqual(len(self.server.opencode.prompts), 1)
+        self.assertEqual(len(self.upstream.prompts), 1)
         with self.assertRaises(RoomsError):
             self.call("room1", "chat.cancel", roomId=room["id"], nonce="same")
 
@@ -299,7 +299,7 @@ class ConsistencyTests(RoomsTestCase):
             calls.append(args)
             raise RoomsError("OFFLINE")
 
-        self.server.opencode.prompt = uncertain
+        self.upstream.prompt = uncertain
         with self.assertRaises(RoomsError):
             self.call("room1", "chat.send", roomId=room["id"], nonce="same", text="Hello")
         result = self.call("room1", "chat.send", roomId=room["id"], nonce="same", text="Hello")
