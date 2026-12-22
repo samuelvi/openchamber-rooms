@@ -150,6 +150,21 @@ class IsolationTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(RoomsError):
                 self.call("user1", "files.read", projectId="A", path=path)
 
+    def test_reconnect_checks_socket_and_parent_permissions_before_connecting(self):
+        endpoint = self.config.agents["A"].socket_path
+        client = OpenCode(endpoint, "test-A")
+        for path, mode in [(endpoint, 0o660), (endpoint.parent, 0o720)]:
+            with self.subTest(path=path), patch("rooms.opencode.socket.socket") as connect:
+                previous = path.stat().st_mode & 0o777
+                try:
+                    path.chmod(mode)
+                    with self.assertRaises(RoomsError) as error:
+                        client.session("A")
+                    self.assertEqual(error.exception.code, "OFFLINE")
+                    connect.assert_not_called()
+                finally:
+                    path.chmod(previous)
+
     def test_session_move_and_outage_fail_closed(self):
         self.start()
         room = self.rooms["A"]

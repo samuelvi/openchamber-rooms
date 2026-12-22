@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlencode
 
-from .config import is_loopback_proxy
+from .config import is_loopback_proxy, private_socket
 from .errors import RoomsError
 from .limits import MAX_CHAT_BYTES, MAX_MESSAGE_BYTES, MAX_UPSTREAM_BYTES
 
@@ -61,7 +61,7 @@ class _UnixConnection(http.client.HTTPConnection):
         self.socket_path = socket_path
 
     def connect(self):
-        if self.socket_path.is_symlink() or not self.socket_path.is_socket():
+        if private_socket(self.socket_path) is None:
             raise OSError("project socket unavailable")
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)

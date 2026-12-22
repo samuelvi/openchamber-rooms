@@ -2,6 +2,7 @@ import json
 import os
 import platform
 import pwd
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -108,6 +109,19 @@ def load_config(path: Path) -> Config:
     )
 
 
+def private_socket(path: Path) -> os.stat_result | None:
+    try:
+        info = path.lstat()
+        parent = path.parent.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISSOCK(info.st_mode) or info.st_mode & 0o077:
+        return None
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o022:
+        return None
+    return info
+
+
 def check_agents(config: Config) -> list[str]:
     if not config.agents:
         return ["collaboration requires a dedicated OpenCode per project"] if config.members else []
@@ -125,11 +139,10 @@ def check_agents(config: Config) -> list[str]:
         if not config.projects[project].resolve().is_relative_to(directory):
             problems.append(f"{project}: specs must be inside the project directory")
         endpoint = agent.socket_path
-        if (endpoint == config.socket_path or endpoint.is_symlink() or not endpoint.is_socket()
-                or endpoint.stat().st_mode & 0o077 or endpoint.parent.stat().st_mode & 0o022):
+        info = private_socket(endpoint)
+        if endpoint == config.socket_path or info is None:
             problems.append(f"{project}: provide a private OpenCode socket in a protected directory")
         else:
-            info = endpoint.stat()
             identity = (info.st_dev, info.st_ino)
             if identity in sockets:
                 problems.append("each project requires a distinct OpenCode socket")
