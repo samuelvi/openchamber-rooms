@@ -49,7 +49,7 @@ sudo install --owner room1 --group room-members --mode 0600 config.example.json 
 ## Project workers
 
 For collaboration, provision one isolated OpenCode worker per project before starting Rooms. The server routes
-requests by the room's stored project and checks the session directory before forwarding chat, permission and form
+requests by the selected project and checks the session directory before forwarding chat, permission and form
 operations. It cannot verify the worker's mount table or network. Two servers running as the same unrestricted
 host user can still access each other's files.
 
@@ -97,7 +97,8 @@ Project IDs must contain a non-whitespace character, have at most 256 characters
 Each project in the example defines `directory` (the chat's exact working directory) and `specs` (a directory
 inside it). Both paths are relative to the configuration file unless absolute. The owner can select up to 250 recent
 top-level, unarchived sessions in that directory. The server checks the destination again when sharing.
-With `members` configured, every project needs all four fields in the example. Legacy shared `opencode_url` or
+With `members` configured, every project needs all four fields in the example. An optional `label` provides a
+display name in the project selector and Web sidebar. Legacy shared `opencode_url` or
 `openchamber_port` configurations and string project paths remain available only for owner-only use.
 
 ## Checking and starting
@@ -147,11 +148,40 @@ sudo systemctl status openchamber-rooms.service
 
 Use `sudo systemctl stop openchamber-rooms.service` to stop the server.
 
+## Native projects for members
+
+The extension manages rooms. To also display shared projects in the native sidebar and Files panel, build a
+dedicated member Web image with the packaged [integration script](../deploy/install-web.mjs). It modifies the
+compiled routes of **@openchamber/web 2.11.0** in that image and rejects other package versions or mismatched
+route layouts. Keep an unmodified image for rollback. The demo applies this step during its Docker build.
+For a private build, run the following from the extracted server package against a **fresh copy** of Web:
+
+```bash
+node deploy/install-web.mjs /usr/local/lib/node_modules/@openchamber/web
+```
+
+Set `ROOMS_WEB_SOCKET=/run/openchamber-rooms/rooms.sock` in each member's Web process environment.
+Leave it unset for the owner. Use separate Linux identities and private Web authentication. Both Web and its
+personal OpenCode instance need to see the empty, read-only directories under `/run/openchamber-rooms/shared`.
+The Rooms service creates those directories on startup. Only Rooms and the authorized project worker need the
+real repository. The Web adapter runs in the member process and obtains permissions from the Rooms socket.
+
+After a reload, **Projects** includes the union of active room assignments alongside personal projects. The
+**Files** panel reads current UTF-8 files up to 256 KiB. Hidden entries, links, special files and other devices
+are excluded. A browser can retain previously displayed content. Access checks apply to every new request.
+Use Rooms for shared changes and agent prompts. Personal sessions, terminal, Git and native saves operate
+outside the shared repository. Removing this integration restores the standard sidebar without changing rooms.
+
 ## Room lifecycle
 
 The owner opens **Rooms → + Create room**. If no sessions appear, first start a chat in the configured project,
 then select **Refresh sessions**. The owner is the first member and cannot be removed. Sharing an active session
 again selects its existing room. Editing the room name leaves the chat title and target unchanged.
+
+**Add project** grants all members access to the chosen project and an unshared session. Select **Project**
+to switch between chats and specs. **Remove project** removes only that assignment, releases its leases and
+discards its local submission records. Keep at least one project or close the room. A second room can grant
+the same project through a different session. Members retain file access until they lose the last active grant.
 
 Closing a room preserves its session and history. Reopening retains the owner but removes collaborator access; invite
 collaborators again explicitly.
@@ -170,7 +200,8 @@ Stop Rooms and back up the configuration and database, including any SQLite WAL 
 server to isolated workers, use a **new database path**. Create clean project sessions, share them and invite
 members again. Keep the old database and sessions private. Rooms refuses old invitations with missing bindings
 or a changed project directory, specs path or socket path. Never repurpose the same paths for different data.
-Legacy owner-only installations retain schema migration. Run `check`, then `serve` and verify room membership.
+Existing isolated databases upgrade to schema 2. Each former single-project room retains its chat and members.
+Submissions are associated with their original session. Run `check`, then `serve` and verify room membership.
 
 To roll back, stop the server and restore the matching database backup, configuration, server and extension together.
 Keep collaborators disconnected if the old version uses a shared agent. Verify the original sessions and files.

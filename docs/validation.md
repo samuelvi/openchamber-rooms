@@ -61,7 +61,9 @@ and edited a Markdown file. The owner saw the message once in the native convers
 The suite checked another chat and project, closing and reopening, deleting and creating a fresh room, and a
 stale delete confirmation. In the isolation scenario each member sees a different room. A deterministic local
 provider requests a shell command through OpenCode in each worker. The test checks the result in the chat and the
-file written in each project. This covers the Docker mount and network configuration with synthetic data.
+file written in each project. The browser also opens each member's project in the native Files panel, checks
+cross-project denials, adds B to room A with a separate chat and removes that grant while B stays available to
+the second member. These checks cover the Docker Web integration with synthetic data.
 
 In earlier owner-only proxy checks on OpenChamber Web 2.11.1 the extension connected through the host service.
 Browser checks confirmed that the owner could select projects and that two distinct member accounts had no owner

@@ -17,22 +17,26 @@ Release v0.3.0 predates this change.
 
 ## Sharing through rooms
 
-OpenChamber Rooms uses the familiar chat-room model: a room brings an owner and invited members together around one
-existing OpenCode session. Creating a room keeps the conversation in its original session. Each
-participant uses their own OpenChamber Web instance to access the same shared conversation.
+The owner assigns one or more projects to each room and invites members. Each project in a room has its own
+OpenCode chat. Participants switch projects in Rooms to change the chat, agent and editable specs together.
 
-The owner controls membership and decides agent permission requests. Each room uses one project and one session.
-Rooms sends requests to that project's private OpenCode socket. The deployment must isolate each worker's files,
+The owner controls membership and decides agent permission requests. Rooms sends requests to the selected
+project's private OpenCode socket. The deployment must isolate each worker's files,
 credentials, tools and network. Rooms sharing one project share its files and agent privileges.
 
 Open **Rooms → + Create room**, select the project and chat, check the suggested name and choose **Create room**.
 Alternatively, open a chat's **Export → Share in Rooms** action to preselect that chat.
+Use **Add project** to attach another project and an unused chat. **Remove project** withdraws that grant.
 Use **Members** to invite or remove a configured account. The **•••** menu lets the owner edit the room name, close
 or reopen a room, or permanently delete it. Deletion leaves the original conversation and project files intact.
 Members open Rooms in their own instances to see the shared chat. The service uses the Linux account behind each
 connection; separate browser logins running under one Linux account do not count as separate identities.
 
-A room also references a configured project whose Markdown specs can be opened and edited in the panel. Editing uses
+With the [Web integration](docs/administration.md#native-projects-for-members), **Projects** shows each member
+the union of projects assigned through active rooms. **Files** provides read-only browsing. Reload Web after a
+membership change. Rooms rechecks each file request even if a stale project remains visible in a browser.
+
+Open and edit the selected project's Markdown specs in the panel. Editing uses
 cooperative reservations and version checks. External editors and agent writes do not participate in this locking.
 
 ## Releases
@@ -53,7 +57,7 @@ GitHub Actions tests the tagged code, builds the packages and publishes them wit
 
 Run `make dev-demo-up` for the [Docker demo](docs/dev-demo.md) with rooms A and B ready to use.
 The owner sees both [sample projects](docs/dev-demo.md#where-to-find-the-projects) in the sidebar.
-Members open their assigned project through **Rooms → Specs → proyecto.md**.
+Each member starts with one shared project. The Docker image includes the native Web integration.
 For a manual session with no rooms, use `make test-web-up`. Run `make test-web` for a disposable three-account browser
 test. See [Web tests](docs/docker-build.md#web-tests).
 
@@ -103,6 +107,7 @@ collaborators, and `room-members` for the socket access group. These are illustr
 names; `room1` is not a room ID.
 
 1. Configure the server using [`docs/administration.md`](docs/administration.md).
+   Native project visibility requires the Web integration on each member instance in addition to the extension.
 
 2. Start the server with OpenRC or systemd as described in the guide. For a foreground run from the extracted
    server directory, use the configured owner and socket access group. Proceed only if `check` reports success.

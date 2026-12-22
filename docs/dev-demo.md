@@ -53,9 +53,21 @@ The owner's native chat connects only to worker A. Use **Rooms** to open the sha
 If a room was deleted, its project remains registered. To share B again, select **Rooms → + Create room → B →
 Review B**, name it `Sala B`, then invite `user2` under **Members**.
 
-Members see their assigned projects through **Rooms → Sala A** or **Rooms → Sala B**. Open **Specs → proyecto.md**
-for the project brief. Shared folders are deliberately absent from members' personal project lists: direct
-filesystem access would bypass room membership and revocation.
+Members see their assigned projects under **Projects**, with a **· Rooms** suffix. Hover over the project,
+select **+** and open **Files → specs → proyecto.md**. This view reads the shared files without mounting
+the repository in the member's home. Use **Rooms → Sala A** or **Rooms → Sala B** to edit specs and use the
+shared agent. The native session composer uses the personal agent.
+
+### Multiple projects in one room
+
+1. As `room1`, open **Rooms → Sala A → Add project**. Select **Proyecto B · Pedidos** and **Other B**.
+   The separate **Review B** chat stays with Sala B.
+2. Reload Web as `user1`. Both projects should appear under **Projects**. In Sala A, switch **Project** to B.
+   Send `CHECK ISOLATION` and expect `B OK / A BLOCKED`. The chat and specs switch together.
+3. As `room1`, select B in Sala A and choose **Remove project**. Confirm and reload Web as `user1`.
+   Only A should remain. `user2` retains B through Sala B.
+
+New requests are authorized immediately. Reloading updates the sidebar and clears the previous view.
 
 ## Sign-in and verification
 
