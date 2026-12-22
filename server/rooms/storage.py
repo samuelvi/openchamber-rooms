@@ -32,6 +32,18 @@ JOIN members viewer ON viewer.room_id=r.id AND viewer.username=? AND viewer.acti
 JOIN members m ON m.room_id=r.id AND m.active=1
 """
 
+VISIBLE_PROJECTS = """
+SELECT p.room_id, p.project_id, p.session_id, p.session_title
+FROM additional_projects p
+JOIN members viewer ON viewer.room_id=p.room_id AND viewer.username=? AND viewer.active=1
+"""
+
+SHARED_SESSION = """
+SELECT id, project_id, state FROM rooms WHERE session_id=?
+UNION ALL SELECT r.id, a.project_id, r.state FROM additional_projects a
+JOIN rooms r ON r.id=a.room_id WHERE a.session_id=?
+"""
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
@@ -160,11 +172,7 @@ class Store:
     def create_room(self, project_id: str, session_id: str, owner: str, name: str, title: str) -> dict:
         room_id = "room_" + uuid.uuid4().hex
         with self.lock, self.db:
-            existing = self.db.execute(
-                """SELECT id, project_id, state FROM rooms WHERE session_id=?
-                   UNION ALL SELECT r.id, a.project_id, r.state FROM additional_projects a
-                   JOIN rooms r ON r.id=a.room_id WHERE a.session_id=?""", (session_id, session_id)
-            ).fetchone()
+            existing = self.db.execute(SHARED_SESSION, (session_id, session_id)).fetchone()
             if existing:
                 if existing["project_id"] != project_id:
                     raise RoomsError("INVALID", "session already belongs to another project")
@@ -183,30 +191,33 @@ class Store:
             self._audit(owner, "room.share", room_id)
         return self.room(room_id, owner)
 
-    def _rooms(self, rows: sqlite3.Cursor) -> list[dict]:
+    def _rooms(self, actor: str, room_id: str | None = None) -> list[dict]:
+        # Fetch members and projects separately to avoid multiplying their rows.
+        params = (actor,) if room_id is None else (actor, room_id)
+        scope = "" if room_id is None else "WHERE viewer.room_id=? "
+        rows = self.db.execute(VISIBLE_ROOMS + scope + "ORDER BY r.created_at DESC, r.id, m.username", params)
         rooms: dict[str, dict] = {}
         for row in rows:
-            room_id = row["id"]
-            if room_id not in rooms:
-                rooms[room_id] = {
-                    "id": room_id, "projectId": row["project_id"],
-                    "name": row["name"], "revision": row["revision"], "sessionTitle": row["session_title"],
-                    "sessionId": row["session_id"], "state": row["state"],
+            key = row["id"]
+            if key not in rooms:
+                project = {"projectId": row["project_id"], "sessionId": row["session_id"],
+                           "sessionTitle": row["session_title"]}
+                rooms[key] = {
+                    "id": key, **project, "projects": [project],
+                    "name": row["name"], "revision": row["revision"], "state": row["state"],
                     "role": row["viewer_role"], "members": [],
                 }
-            rooms[room_id]["members"].append({"username": row["username"], "role": row["role"]})
-        for room in rooms.values():
-            room["projects"] = [{key: room[key] for key in ("projectId", "sessionId", "sessionTitle")}]
-            room["projects"].extend(dict(item) for item in self.db.execute(
-                """SELECT project_id AS projectId, session_id AS sessionId, session_title AS sessionTitle
-                   FROM additional_projects WHERE room_id=? ORDER BY project_id""", (room["id"],)
-            ))
+            rooms[key]["members"].append({"username": row["username"], "role": row["role"]})
+        if rooms:
+            for row in self.db.execute(VISIBLE_PROJECTS + scope + "ORDER BY p.room_id, p.project_id", params):
+                rooms[row["room_id"]]["projects"].append({
+                    "projectId": row["project_id"], "sessionId": row["session_id"], "sessionTitle": row["session_title"],
+                })
         return list(rooms.values())
 
     @locked
     def room(self, room_id: str, actor: str) -> dict:
-        rows = self.db.execute(VISIBLE_ROOMS + "WHERE r.id=? ORDER BY m.username", (actor, room_id))
-        rooms = self._rooms(rows)
+        rooms = self._rooms(actor, room_id)
         if rooms:
             return rooms[0]
         if self.db.execute("SELECT 1 FROM rooms WHERE id=?", (room_id,)).fetchone():
@@ -215,8 +226,7 @@ class Store:
 
     @locked
     def list_rooms(self, actor: str) -> list[dict]:
-        rows = self.db.execute(VISIBLE_ROOMS + "ORDER BY r.created_at DESC, r.id, m.username", (actor,))
-        return self._rooms(rows)
+        return self._rooms(actor)
 
     @locked
     def assigned_projects(self, actor: str) -> set[str]:
@@ -256,8 +266,7 @@ class Store:
                 raise RoomsError("INVALID", "room is closed")
             targets = {item["projectId"]: item for item in room["projects"]}
             if session is not None:
-                used = self.db.execute("""SELECT 1 FROM rooms WHERE session_id=?
-                    UNION ALL SELECT 1 FROM additional_projects WHERE session_id=?""", (session, session)).fetchone()
+                used = self.db.execute(SHARED_SESSION, (session, session)).fetchone()
                 if project in targets or used:
                     raise RoomsError("INVALID", "Choose another project and an unshared session.")
                 self.db.execute("INSERT INTO additional_projects VALUES(?,?,?,?)", (room_id, project, session, title))
