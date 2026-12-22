@@ -1,9 +1,42 @@
 ---
+x-agent: &agent
+  build: &build
+    context: ../../..
+    dockerfile: docker/test/web/Dockerfile
+  network_mode: none
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD", "test", "-f", "/run/agent-ready"]
+    interval: 2s
+    timeout: 2s
+    retries: 60
+
 services:
+  agent-a:
+    <<: *agent
+    command: ["python3", "-u", "docker/test/web/start.py", "A"]
+    volumes:
+      - project-a:/home/room1/A
+      - api-a:/run/agent-A
+  agent-b:
+    <<: *agent
+    command: ["python3", "-u", "docker/test/web/start.py", "B"]
+    volumes:
+      - project-b:/home/room1/B
+      - api-b:/run/agent-B
   web:
-    build:
-      context: ../../..
-      dockerfile: docker/test/web/Dockerfile
+    build: *build
+    depends_on:
+      agent-a:
+        condition: service_healthy
+      agent-b:
+        condition: service_healthy
+    volumes:
+      - project-a:/home/room1/A
+      - project-b:/home/room1/B
+      - api-a:/run/agent-A:ro
+      - api-b:/run/agent-B:ro
     init: true
     environment:
       ROOMS_DEV_DEMO: "${ROOMS_DEV_DEMO:-0}"
@@ -16,3 +49,10 @@ services:
     ports:
       - "127.0.0.1::3101"
       - "127.0.0.1::3102"
+      - "127.0.0.1::3103"
+
+volumes:
+  project-a:
+  project-b:
+  api-a:
+  api-b:

@@ -1,12 +1,12 @@
 {
   "socket_path": "../../run/openchamber-rooms/rooms.sock",
   "database_path": "../../var/lib/openchamber-rooms/rooms.sqlite3",
-  "opencode_url": "http://127.0.0.1:4096",
-  "opencode_password_file": "opencode.password",
   "owner": "room1",
   "members": ["user1", "user2"],
   "projects": {
     "main": {
+      "opencode_socket": "../../run/rooms-main/api.sock",
+      "opencode_password_file": "main.password",
       "directory": "../../srv/openchamber-rooms/main",
       "specs": "../../srv/openchamber-rooms/main/specs"
     }

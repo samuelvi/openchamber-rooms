@@ -23,7 +23,7 @@ The adapter targets OpenCode **2.6.4**, not an unversioned development API. Sour
 The panel polls every five seconds while visible, unless a dialog is open or a refresh is in progress. Rooms
 extracts user and assistant text from the latest 100 delivered events, oldest first. It omits tool output, reasoning,
 files and synthetic events. Each text is limited to 128 KiB plus a truncation notice, with a 1 MiB JSON budget for
-recent messages. The server rejects upstream responses above 16 MiB. Permissions support allow-once and reject. Forms
+recent messages. The server rejects upstream responses above 16 MiB. Only the owner can allow once or reject. Forms
 support standard string, numeric, boolean, and selection fields; external/custom-option forms direct users to the
 original interface.
 
@@ -40,9 +40,8 @@ participate. A process lock enforces one server per database; use a distinct soc
 
 ## Local checks
 
-- `make test-web` runs the two-user Web fixture described in `docs/docker-build.md` in the source checkout.
-  It builds the extension, signs in to
-  both Web instances, grants the service permission and drives the installed extension in Chromium.
+- `make test-web` runs the three-account Web fixture described in `docs/docker-build.md` in the source checkout.
+  It builds the extension, signs in to all Web instances, grants service access and drives the extension in Chromium.
 - `make lint` and `make docker-lint` run static analysis on the source code, configuration and Markdown guides.
 - `make docker-test` includes isolated root-only tests for peer identity and a room shared by an owner and two distinct
   collaborator UIDs. They cover invitations, author attribution and revocation without changing host accounts. OpenCode
@@ -60,10 +59,11 @@ The owner created a room from the sidebar, reused it from **Export → Share in 
 the result after restarting Rooms. A second Linux user joined by invitation, sent a message to the selected chat
 and edited a Markdown file. The owner saw the message once in the native conversation and read the updated file.
 The suite checked another chat and project, closing and reopening, deleting and creating a fresh room, and a
-stale delete confirmation. Only the model was simulated in this suite; it returns fixed text without invoking tools.
-These results apply to the direct connection with synthetic data.
+stale delete confirmation. In the isolation scenario each member sees a different room. A deterministic local
+provider requests a shell command through OpenCode in each worker. The test checks the result in the chat and the
+file written in each project. This covers the Docker mount and network configuration with synthetic data.
 
-On OpenChamber Web 2.11.1 the uploaded extension connected to the Rooms socket through the host service.
+In earlier owner-only proxy checks on OpenChamber Web 2.11.1 the extension connected through the host service.
 Browser checks confirmed that the owner could select projects and that two distinct member accounts had no owner
 controls. With a temporary Rooms database, the owner could resolve existing sessions and read history, permission
 requests and forms through the protected local OpenChamber proxy. These checks did not submit prompts or invite
@@ -71,7 +71,7 @@ other accounts to existing sessions.
 
 ## Required before real-data use
 
-- Verify prompt delivery through the managed proxy, permission decisions and form replies on the target installation.
+- Verify worker isolation, prompt delivery, owner permission decisions and form replies on the target installation.
 - Exercise a shared conversation with the owner and two distinct Linux collaborators through actual web instances.
 - Test membership revocation, room closure, concurrent submissions and saves, disconnects, and restart recovery.
 - Verify systemd startup after reboot and write access to configured spec roots.

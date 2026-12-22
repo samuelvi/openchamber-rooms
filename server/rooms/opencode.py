@@ -2,8 +2,10 @@ import base64
 import http.client
 import json
 import re
+import socket
 import urllib.error
 import urllib.request
+from pathlib import Path
 from urllib.parse import urlencode
 
 from .config import is_loopback_proxy
@@ -53,23 +55,47 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _UnixConnection(http.client.HTTPConnection):
+    def __init__(self, host, socket_path: Path, **options):
+        super().__init__(host, **options)
+        self.socket_path = socket_path
+
+    def connect(self):
+        if self.socket_path.is_symlink() or not self.socket_path.is_socket():
+            raise OSError("project socket unavailable")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(str(self.socket_path))
+
+
+class _UnixHandler(urllib.request.HTTPHandler):
+    def __init__(self, path: Path):
+        super().__init__()
+        self.path = path
+
+    def http_open(self, req):
+        def connect(host, **options):
+            return _UnixConnection(host, self.path, **options)
+        return self.do_open(connect, req)
+
+
 class OpenCode:
-    def __init__(self, base_url: str, password: str | None, timeout: float = REQUEST_TIMEOUT_SECONDS):
-        self.base_url = base_url
+    def __init__(self, base_url: str | Path, password: str | None, timeout: float = REQUEST_TIMEOUT_SECONDS):
+        # A Path always uses the private Unix socket, including after a worker disconnect.
+        self.base_url = "http://localhost" if isinstance(base_url, Path) else base_url
         self.timeout = timeout
         self._authorization: str | None = None
         if password is None:
-            if not is_loopback_proxy(base_url):
+            if isinstance(base_url, Path) or not is_loopback_proxy(base_url):
                 raise ValueError("OpenChamber proxy must be on loopback")
-            # Only the owner's local OpenChamber may forward requests to managed OpenCode.
-            self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         else:
             password = password.strip()
             if not password:
                 raise ValueError("OpenCode password is required")
             token = base64.b64encode(f"opencode:{password}".encode()).decode()
             self._authorization = f"Basic {token}"
-            self._opener = urllib.request.build_opener()
+        handlers = [_UnixHandler(base_url)] if isinstance(base_url, Path) else []
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(), *handlers)
 
     @staticmethod
     def identifier(value):

@@ -1,7 +1,7 @@
-# Two-user development demo with Docker
+# Project isolation demo with Docker
 
-Run two OpenChamber Web instances on one development machine. Both accounts start with access to **Sala de prueba**.
-The extension is installed and enabled. No host accounts, real projects or API keys are needed.
+Test one owner and two members in separate rooms. Each room uses a different OpenCode worker with only its own
+project mounted. The extension is installed and enabled. No host accounts, real projects or API keys are needed.
 
 ## Requirements
 
@@ -15,62 +15,77 @@ Node, Python, OpenChamber Web and OpenCode. Use synthetic data only.
 make dev-demo-up
 ```
 
-Wait for `Demo: Sala de prueba · A · Review A · room1 + user1` and two loopback URLs labelled `Owner` and `Member`.
-The ports are assigned at startup. The [fixture](../docker/test/web/start.py) runs both accounts inside a single
-Linux container. The [seed script](../docker/test/web/seed.py) connects to Rooms as `room1` to share the chat and
-invite `user1`.
+Wait for both `Demo:` lines and three loopback URLs. Ports are assigned at startup.
+The [fixture](../docker/test/web/start.py) runs three Web accounts in the controller. Two separate worker containers
+have no external network. The [seed script](../docker/test/web/seed.py) connects to Rooms as `room1` to share
+the sessions and invite each user.
 
 | Fixture | Initial value |
 | --- | --- |
 | Linux group | `room-members` |
 | Owner | `room1`, first Web URL |
-| Member | `user1`, second Web URL |
-| Web password for both accounts | `rooms-demo` |
-| Room | `Sala de prueba`, project `A`, chat `Review A` |
-| Chat | `Native marker` followed by `Rooms test reply` |
-| Editable spec | `Specs → note.md`, initially `Project A` |
+| Member `user1`, second Web URL | `Sala A`, project `A`, chat `Review A` |
+| Member `user2`, third Web URL | `Sala B`, project `B`, chat `Review B` |
+| Web password for all three accounts | `rooms-demo` |
+| Project brief | `Specs → proyecto.md`, describing the catalog or orders |
+| Editable spec | `Specs → note.md`, initially `Project A` or `Project B` |
 
 ## OpenChamber Web password
 
-At **Unlock OpenChamber** (**Desbloquear OpenChamber**), enter **`rooms-demo`** for either URL. The URL selects
+At **Unlock OpenChamber** (**Desbloquear OpenChamber**), enter **`rooms-demo`** for each URL. The URL selects
 the account. The password stays the same after a reset, even when the ports change.
 
 This password is public. Keep the demo on `127.0.0.1` and use synthetic data only. The separate `make test-web-up`
 environment and the internal OpenCode servers still use generated passwords.
 
-To check the URLs and passwords of the running container, including an older demo:
+To check the URLs and passwords of the running demo:
 
 ```bash
 make dev-demo-access
 ```
 
-Each password appears below its URL. An older demo keeps its generated passwords until the container is replaced.
+Each password appears below its URL. Rebuilding can replace a previous demo and discard its chats.
+
+## Where to find the projects
+
+The owner's **Projects** sidebar lists **Proyecto A · Catálogo** and **Proyecto B · Pedidos**.
+The owner's native chat connects only to worker A. Use **Rooms** to open the shared chats on both workers.
+If a room was deleted, its project remains registered. To share B again, select **Rooms → + Create room → B →
+Review B**, name it `Sala B`, then invite `user2` under **Members**.
+
+Members see their assigned projects through **Rooms → Sala A** or **Rooms → Sala B**. Open **Specs → proyecto.md**
+for the project brief. Shared folders are deliberately absent from members' personal project lists: direct
+filesystem access would bypass room membership and revocation.
 
 ## Sign-in and verification
 
-Use separate browser profiles because both addresses use `127.0.0.1` and cookies can be shared across ports.
+Use separate browser profiles because cookies can be shared across ports on `127.0.0.1`.
 
-1. Sign in at `Owner` with `rooms-demo`. Open **Rooms → Sala de prueba → Members**.
-   Expect `room1` as owner and `user1` as member.
-2. Sign in at `Member` with `rooms-demo`. Open **Rooms → Sala de prueba → Chat**.
-   The initial messages should already be visible. The member has no room management menu.
-3. Send `Hello from the demo` as `user1`. In the owner's **Chat**, look for `[user1] Hello from the demo`
-   and a new `Rooms test reply`. The local model returns fixed text. Use **Refresh** if needed.
-4. As `user1`, open **Specs → note.md**, change the text, save and release the editor. Open the same file
-   as `room1` and verify the change. The file lives inside the demo container.
+1. As `room1`, open **Rooms**. Check **Members** in each room: `user1` belongs to A and `user2` to B.
+2. As `user1`, verify that only **Sala A** appears. In its **Chat**, send `CHECK ISOLATION`.
+   Expect `A OK / B BLOCKED`. In **Specs**, refresh and open `proof.md`. Expect `Executed A`.
+3. As `user2`, verify that only **Sala B** appears. Send `CHECK ISOLATION` there.
+   Expect `B OK / A BLOCKED` and `Executed B` in `proof.md`.
+4. As `user1`, edit **Specs → note.md**, save and release. As `room1`, verify the change in A and
+   the original `Project B` in B. Remove `user1` from A, then refresh `user1`'s room list. It should be empty.
+
+The deterministic local provider requests a real OpenCode shell call for `CHECK ISOLATION`. The
+[probe](../docker/test/web/probe.py) reads a marker, executes a script and writes the result in its own project.
+It checks that the other marker cannot be opened for reading or writing and the other script cannot run.
+It never overwrites the foreign marker. Other prompts receive `Rooms test reply`; free-form prompts do not test
+the boundary.
 
 ## Shutdown and reset
 
-The following command discards the demo container, chats and files:
+The following command discards the demo containers, volumes, chats and files:
 
 ```bash
 make dev-demo-down
 ```
 
 To reset the demo, run `make dev-demo-up` after shutdown and use the URLs printed at startup.
-Running `make dev-demo-up` on an unchanged, running demo reuses the active room and restores a missing invitation.
-It preserves a renamed room. If the room is closed, reopen it as the owner or reset the demo. Rebuilding after
-source changes can replace the container and its contents.
+Running `make dev-demo-up` on an unchanged, running demo reuses active rooms and restores missing invitations.
+It preserves renamed rooms. If a room is closed, reopen it as the owner or reset the demo.
 
 The demo has its own Compose project per checkout. For an empty room list, use
 [`make test-web-up`](docker-build.md#web-tests). The automated `make test-web` suite uses a separate disposable

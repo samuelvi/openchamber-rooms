@@ -7,7 +7,8 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx && ldconfig \
     && groupadd room-members \
     && useradd -m -g room-members room1 && useradd -m -g room-members user1 \
-    && chmod 700 /home/room1 /home/user1 \
+    && useradd -m -g room-members user2 \
+    && chmod 700 /home/room1 /home/user1 /home/user2 \
     && install -d -o room1 -g room-members -m 750 /run/openchamber-rooms
 WORKDIR /opt/rooms
 RUN npm install -g @opencode/cli@2.6.4 @openchamber/web@2.11.0

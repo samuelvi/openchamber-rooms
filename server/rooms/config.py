@@ -20,6 +20,12 @@ def is_loopback_proxy(url: str) -> bool:
 
 
 @dataclass(frozen=True)
+class Agent:
+    socket_path: Path
+    password_file: Path
+
+
+@dataclass(frozen=True)
 class Config:
     socket_path: Path
     database_path: Path
@@ -30,6 +36,7 @@ class Config:
     projects: dict[str, Path]
     specs_suffix: str = DEFAULT_SPEC_SUFFIX
     session_directories: dict[str, Path] = field(default_factory=dict)
+    agents: dict[str, Agent] = field(default_factory=dict)
 
 
 def load_config(path: Path) -> Config:
@@ -49,7 +56,17 @@ def load_config(path: Path) -> Config:
     members = raw.get("members", [])
     if not isinstance(members, list) or not all(isinstance(item, str) for item in members):
         raise ValueError("members must be a list of usernames")
-    if "openchamber_port" in raw:
+    agents = {}
+    for key, entry in projects.items():
+        if not isinstance(entry, dict) or not ({"opencode_socket", "opencode_password_file"} & entry.keys()):
+            continue
+        agents[key] = Agent(local(entry.get("opencode_socket")), local(entry.get("opencode_password_file")))
+    if agents:
+        if agents.keys() != projects.keys() or {"opencode_url", "opencode_password_file", "openchamber_port"} & raw.keys():
+            raise ValueError("configure a dedicated OpenCode for every project without a shared endpoint")
+        url = ""
+        password_file = None
+    elif "openchamber_port" in raw:
         if "opencode_url" in raw or "opencode_password_file" in raw:
             raise ValueError("choose either the OpenChamber proxy or direct OpenCode access")
         port = raw["openchamber_port"]
@@ -79,8 +96,51 @@ def load_config(path: Path) -> Config:
         members=tuple(members),
         projects=roots,
         session_directories=directories,
+        agents=agents,
         specs_suffix=str(raw.get("specs_suffix", DEFAULT_SPEC_SUFFIX)),
     )
+
+
+def check_agents(config: Config) -> list[str]:
+    if not config.agents:
+        return ["collaboration requires a dedicated OpenCode per project"] if config.members else []
+    if config.agents.keys() != config.projects.keys() or config.agents.keys() != config.session_directories.keys():
+        return ["each project requires an agent and an exact directory"]
+    problems = []
+    sockets: set[tuple[int, int]] = set()
+    passwords: set[str] = set()
+    roots: list[Path] = []
+    for project, agent in config.agents.items():
+        directory = config.session_directories[project]
+        if directory == Path("/") or any(directory.is_relative_to(r) or r.is_relative_to(directory) for r in roots):
+            problems.append(f"{project}: project directories must be disjoint")
+        roots.append(directory)
+        if not config.projects[project].resolve().is_relative_to(directory):
+            problems.append(f"{project}: specs must be inside the project directory")
+        endpoint = agent.socket_path
+        if (endpoint == config.socket_path or endpoint.is_symlink() or not endpoint.is_socket()
+                or endpoint.stat().st_mode & 0o077 or endpoint.parent.stat().st_mode & 0o022):
+            problems.append(f"{project}: provide a private OpenCode socket in a protected directory")
+        else:
+            info = endpoint.stat()
+            identity = (info.st_dev, info.st_ino)
+            if identity in sockets:
+                problems.append("each project requires a distinct OpenCode socket")
+            sockets.add(identity)
+        path = agent.password_file
+        if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+            problems.append(f"{project}: provide a private OpenCode password file")
+            continue
+        password = path.read_text(encoding="utf-8").strip()
+        if not password or password in passwords:
+            problems.append("each project requires a distinct non-empty OpenCode password")
+        passwords.add(password)
+    private = [config.database_path, config.socket_path]
+    for agent in config.agents.values():
+        private.extend((agent.password_file, agent.socket_path))
+    if any(path.resolve().is_relative_to(root) for path in private for root in roots):
+        problems.append("keep credentials, database and socket outside project directories")
+    return problems
 
 
 def check_config(config: Config, for_serve: bool = False) -> list[str]:
@@ -97,7 +157,7 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
         )
     except ValueError:
         valid_endpoint = False
-    if not valid_endpoint:
+    if not config.agents and not valid_endpoint:
         problems.append("opencode_url must be a valid HTTP(S) base URL without credentials, query or fragment")
     if config.socket_path == config.database_path:
         problems.append("socket and database must use different paths")
@@ -123,6 +183,16 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
             problems.append(f"specs must be inside the session directory: {project}")
         if not root.is_dir():
             problems.append(f"project root does not exist: {project}")
+    problems.extend(check_agents(config))
+    if not config.agents:
+        problems.extend(_check_shared_connection(config))
+    if for_serve and os.geteuid() != owner_uid:
+        problems.append(f"server must run as configured owner: {config.owner}")
+    return problems
+
+
+def _check_shared_connection(config: Config) -> list[str]:
+    problems = []
     password = config.opencode_password_file
     if password is None:
         if not is_loopback_proxy(config.opencode_url):
@@ -133,6 +203,4 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
         problems.append("OpenCode password file must not be group/world readable")
     elif not password.read_text(encoding="utf-8").strip():
         problems.append("OpenCode password file is empty")
-    if for_serve and os.geteuid() != owner_uid:
-        problems.append(f"server must run as configured owner: {config.owner}")
     return problems

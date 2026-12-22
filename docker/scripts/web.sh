@@ -13,15 +13,22 @@ compose() {
   docker compose -p "$project" -f "$root/docker/test/web/compose.yml" "$@"
 }
 up() {
+  local worker
   compose up -d --wait --wait-timeout 150 --build --quiet-build || {
-    compose logs --tail 20 web
+    compose logs --tail 20 web agent-a agent-b
     return 1
   }
+  for worker in agent-a agent-b; do
+    if [[ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$(compose ps -q "$worker")")" != none ]]; then
+      echo "Expected network isolation for $worker" >&2
+      return 1
+    fi
+  done
 }
 case "$1" in
   test-web)
     project="${project}-run-$$-${RANDOM}"
-    trap 'compose down' EXIT
+    trap 'compose down --volumes' EXIT
     up
     artifacts="$(mktemp -d)"
     printf 'Screenshots: %s\n' "$artifacts"
@@ -35,15 +42,16 @@ case "$1" in
     if [[ "$1" == dev-demo-up ]]; then
       compose exec -T --user room1 web python3 docker/test/web/seed.py
     fi
-    printf 'Owner: http://%s\nMember: http://%s\n' "$(compose port web 3101)" "$(compose port web 3102)"
+    printf 'Owner: http://%s\nMember (user1): http://%s\nMember (user2): http://%s\n' \
+      "$(compose port web 3101)" "$(compose port web 3102)" "$(compose port web 3103)"
     ;;
   test-web-access|dev-demo-access)
-    for port in 3101 3102; do
+    for port in 3101 3102 3103; do
       printf 'http://%s\n' "$(compose port web "$port")"
       compose exec -T web cat "/run/web-$port"
       printf '\n'
     done
     ;;
-  test-web-down|dev-demo-down) compose down ;;
+  test-web-down|dev-demo-down) compose down --volumes ;;
   *) exit 2 ;;
 esac

@@ -46,20 +46,43 @@ commands replace existing files. Skip them on upgrades.
 sudo install --owner room1 --group room-members --mode 0600 config.example.json /etc/openchamber-rooms/rooms.json
 ```
 
-Choose one connection mode. For a direct OpenCode connection, store the password in a file readable only by the owner:
+## Project workers
+
+For collaboration, provision one isolated OpenCode worker per project before starting Rooms. The server routes
+requests by the room's stored project and checks the session directory before forwarding chat, permission and form
+operations. It cannot verify the worker's mount table or network. Two servers running as the same unrestricted
+host user can still access each other's files.
+
+1. Give each worker a separate container or VM, home, OpenCode state, credentials and model configuration.
+   Mount only its project at the same absolute path as `directory` on the controller. Use disjoint project roots.
+   Keep the Rooms socket, database, configuration, other repositories, Docker socket and host home outside the worker.
+   Prevent member accounts and personal agents from directly reading projects or calling workers.
+2. Disable external networking and use a local provider, as in the Docker demo. If external inference is necessary,
+   authorize only the required provider through a controlled gateway. Restrict plugins, tools and tokens to the project.
+   The demo's fixed provider and public Web password are for synthetic data only.
+3. Run OpenCode on the worker's loopback interface with a unique random password. On the controller, store the
+   matching value in `opencode_password_file` outside the project. For a new `main` project, prepare the file with:
 
 ```bash
 sudo install --owner room1 --group room-members --mode 0600 /dev/null \
-  /etc/openchamber-rooms/opencode.password
+  /etc/openchamber-rooms/main.password
 ```
 
-Populate the private file with the OpenCode password and set `opencode_url` to the owner's server.
-Do not store credentials in the repository.
+Populate the file securely. Never commit credentials. Give each worker a dedicated socket directory, mounted
+read-only on the controller. Protect its parent against replacement by other users. The socket must be private
+to the Rooms owner; map the numeric UID accordingly. For the example, copy the packaged
+[bridge](../deploy/project-bridge.mjs) into the worker and supervise this command **inside that worker**
+with Node 24, using its actual loopback port:
 
-If OpenChamber manages OpenCode and rotates its credentials, use the owner's protected local OpenChamber API.
-Replace both `opencode_url` and `opencode_password_file` with `"openchamber_port": 3000`, using the actual Web port.
-This option connects only to `127.0.0.1` and requires OS access controls that restrict the port to the owner and
-trusted services. Verify that other accounts cannot reach it. OpenChamber authenticates to OpenCode.
+```bash
+node /opt/openchamber-rooms/deploy/project-bridge.mjs worker /run/rooms-main/api.sock 4096
+```
+
+Set `opencode_socket` to the controller's path to this socket. Rooms connects directly over Unix sockets.
+The demo also uses a local TCP bridge for the owner's native Web chat on A. It is unnecessary for Rooms.
+Create a top-level session on each worker in its configured directory. Before inviting anyone, verify that each
+worker can read, write and execute in its project and cannot reach any other project or its API. Confirm that
+the member accounts cannot reach those files or APIs directly. Repeat after changing mounts, tools or network policy.
 
 ## Paths and projects
 
@@ -74,9 +97,8 @@ Project IDs must contain a non-whitespace character, have at most 256 characters
 Each project in the example defines `directory` (the chat's exact working directory) and `specs` (a directory
 inside it). Both paths are relative to the configuration file unless absolute. The owner can select up to 250 recent
 top-level, unarchived sessions in that directory. The server checks the destination again when sharing.
-For older string entries ending in `/specs`, the parent is used as the chat directory for both selection and sharing.
-If the chat runs in a different ancestor, set `directory` explicitly before upgrading. Other string entries keep
-the **Share in Rooms** shortcut; set both fields to enable the selector.
+With `members` configured, every project needs all four fields in the example. Legacy shared `opencode_url` or
+`openchamber_port` configurations and string project paths remain available only for owner-only use.
 
 ## Checking and starting
 
@@ -86,7 +108,9 @@ Check the configuration with the same owner and effective group that the service
 sudo -u room1 -g room-members ./roomsctl check --config /etc/openchamber-rooms/rooms.json
 ```
 
-Expect `OK: configuration is valid`. This checks local settings; it does not contact OpenCode.
+Expect `OK: configuration is valid`. This checks local paths, private sockets and credentials. It does not
+contact OpenCode or check stored room bindings. A missing worker at startup blocks startup. If a running worker
+disconnects, its requests fail without switching to another agent.
 Restart the participating Web processes after changing group membership so they inherit the new groups.
 
 Choose one service manager below. Both create the runtime and database directories on startup. If you change
@@ -142,8 +166,11 @@ it does not trust a username sent by the browser.
 
 ## Upgrade and rollback
 
-Stop Rooms and back up the database, including any SQLite WAL files, before replacing the server and extension.
-Run `check` and start the server. First startup migrates existing rooms to schema version 1, adding a name, session
-title snapshot and revision. Old rooms receive a name derived from their project and session ID. To roll back,
-stop the server and restore the matching database backup, configuration, server and extension together.
-Verify that the original sessions and files are still available.
+Stop Rooms and back up the configuration and database, including any SQLite WAL files. When moving from a shared
+server to isolated workers, use a **new database path**. Create clean project sessions, share them and invite
+members again. Keep the old database and sessions private. Rooms refuses old invitations with missing bindings
+or a changed project directory, specs path or socket path. Never repurpose the same paths for different data.
+Legacy owner-only installations retain schema migration. Run `check`, then `serve` and verify room membership.
+
+To roll back, stop the server and restore the matching database backup, configuration, server and extension together.
+Keep collaborators disconnected if the old version uses a shared agent. Verify the original sessions and files.

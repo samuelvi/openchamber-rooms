@@ -45,6 +45,11 @@ async function run() {
   const member = await login(3102);
   const page = await owner.newPage();
   const guestPage = await member.newPage();
+  await page.goto("/");
+  for (const label of ["Proyecto A · Catálogo", "Proyecto B · Pedidos"]) {
+    await page.getByText(label, { exact: true }).first().waitFor();
+  }
+  console.log("Owner sees both registered projects on the Web home screen");
   // Keep the native chat's dock preferences independent of the full-page view.
   const chat = await (await login(3101)).newPage();
   await chat.goto(`/?session=${session}`);
@@ -149,10 +154,11 @@ async function run() {
     assert.ok(response.ok());
     return (await response.json()).data;
   };
-  for (const target of [session, other, unrelated]) {
+  for (const target of [session, other]) {
     const messages = await history(target);
     assert.equal(messages.filter(m => m.text === `[user1] ${text}`).length, target === session ? 1 : 0);
   }
+  assert.equal((await owner.request.get(`/api/session/${unrelated}/message`)).status(), 404);
   await shot("05-chat");
   console.log("05: bidirectional chat, agent response and session isolation");
   await guest.locator("#specs-tab").click();
@@ -216,6 +222,38 @@ async function run() {
   await panel.locator("#error").waitFor({ state: "hidden" });
   assert.equal(await panel.locator("#room-title").innerText(), "New revision");
   console.log("09: stale confirmation rejected and socket access restored");
+  await invite();
+  await click("create");
+  await panel.locator("#project").selectOption("B");
+  await panel.locator("#session").selectOption(unrelated);
+  await panel.locator("#room-name").fill("Sala B");
+  await click("share");
+  await panel.locator("#target").filter({ hasText: "B · Review B" }).waitFor();
+  await click("members-tab");
+  await panel.locator("#member").fill("user2");
+  await click("invite");
+  await panel.locator("#members").filter({ hasText: "user2" }).waitFor();
+  assert.equal(await room.count(), 2);
+  const guestB = await openRooms(await (await login(3103)).newPage(), "user2");
+  for (const [view, own, foreign] of [[guest, "A", "B"], [guestB, "B", "A"]]) {
+    await view.locator("#refresh").click();
+    await view.locator("#rooms button").click();
+    assert.equal(await view.locator("#rooms button").count(), 1);
+    await view.locator("#target").filter({ hasText: `Project ${own} · Review ${own}` }).waitFor();
+    await view.locator("#specs-tab").click();
+    await view.getByText("proyecto.md", { exact: true }).click();
+    await view.locator("#spec-text").waitFor();
+    assert.ok((await view.locator("#spec-text").inputValue()).startsWith(`# Proyecto ${own} ·`));
+    await view.locator("#release-spec").click();
+    await view.locator("#chat-tab").click();
+    await view.locator("#prompt").fill("CHECK ISOLATION");
+    await view.locator("#send").click();
+    await view.locator('#messages [data-role="assistant"]').filter({ hasText: `${own} OK / ${foreign} BLOCKED` }).waitFor();
+    assert.equal(read(`/home/room1/${own}/specs/proof.md`), `Executed ${own}\n`);
+    assert.equal(read(`/home/room1/${foreign}/marker`), foreign);
+    assert.ok(!(await view.locator("#messages").innerText()).includes(`${foreign} OK`));
+  }
+  console.log("10: separate room membership and real OpenCode read/write/execute probes in both directions");
 }
 
 try {

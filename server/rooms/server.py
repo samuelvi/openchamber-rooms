@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from . import transport
-from .config import Config
+from .config import Config, check_agents
 from .errors import RoomsError
 from .limits import valid_field
 from .opencode import OpenCode, conversation
@@ -45,13 +45,36 @@ def text_field(data: dict) -> str:
 class RoomsServer:
     def __init__(self, config: Config, adapter=None):
         self.config = config
-        if adapter is None:
+        self.agents: dict[str, OpenCode] = {}
+        bindings = None
+        if config.agents:
+            problems = check_agents(config)
+            if problems:
+                raise RoomsError("INVALID", "; ".join(problems))
+            self.agents = {
+                key: OpenCode(agent.socket_path, agent.password_file.read_text(encoding="utf-8"))
+                for key, agent in config.agents.items()
+            }
+            bindings = {
+                key: (str(config.session_directories[key]), str(config.projects[key]), str(agent.socket_path))
+                for key, agent in config.agents.items()
+            }
+        elif adapter is None:
+            if config.members:
+                raise RoomsError("INVALID", "collaboration requires a dedicated OpenCode per project")
             password_file = config.opencode_password_file
             password = password_file.read_text(encoding="utf-8") if password_file is not None else None
             adapter = OpenCode(config.opencode_url, password)
         self.opencode = adapter
-        self.store = Store(config.database_path)
+        self.store = Store(config.database_path, bindings)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
+
+    def _agent(self, project: str) -> OpenCode:
+        if self.config.agents:
+            if project not in self.agents:
+                raise RoomsError("FORBIDDEN", "project has no isolated agent")
+            return self.agents[project]
+        return self.opencode
 
     def serve(self):
         transport.serve(self.config.socket_path, self._connection)
@@ -83,18 +106,32 @@ class RoomsServer:
             return self._manage(op, data)
 
         room = self.store.require_active(required(data, "roomId"), actor)
+        for field in ("projectId", "sessionId"):
+            if field in data and data[field] != room[field]:
+                raise RoomsError("FORBIDDEN", "request does not match the room")
         if op.startswith("specs."):
             return self._spec(op, room, actor, data)
+        if op.startswith("requests.") and not owner:
+            if op == "requests.list":
+                return []
+            raise RoomsError("FORBIDDEN", "only the owner can decide agent permissions")
+        project = room["projectId"]
+        agent = self._agent(project)
+        if self.agents:
+            session = agent.session(room["sessionId"])
+            if not self._eligible(project, session):
+                raise RoomsError("FORBIDDEN", "session is outside this project")
+            self.store.require_active(room["id"], actor)
         if op.startswith("chat."):
-            return self._chat(op, room, actor, data)
-        return self._agent_request(op, room, actor, data)
+            return self._chat(agent, op, room, actor, data)
+        return self._agent_request(agent, op, room, actor, data)
 
     def _eligible(self, project: str, session: dict) -> bool:
         location = session.get("location") or {}
         directory = location.get("directory")
         if not isinstance(directory, str) or not Path(directory).is_absolute():
             return False
-        root = Path(directory).resolve()
+        root = Path(directory) if self.agents else Path(directory).resolve()
         expected = self.config.session_directories.get(project)
         return (not session.get("parentID") and not location.get("workspaceID")
                 and (session.get("time") or {}).get("archived") is None
@@ -107,13 +144,18 @@ class RoomsServer:
             raise RoomsError("INVALID", "Configure the project directory or use Share in Rooms on a chat.")
         return [
             {"id": item["id"], "title": session_title(item)}
-            for item in self.opencode.sessions(str(directory))
+            for item in self._agent(project).sessions(str(directory))
             if isinstance(item.get("id"), str) and self._eligible(project, item)
         ]
 
     def _share(self, project: str, data: dict) -> dict:
         session_id = required(data, "sessionId")
-        session = self.opencode.session(session_id)
+        try:
+            session = self._agent(project).session(session_id)
+        except RoomsError as error:
+            if not self.agents or error.code != "NOT_FOUND":
+                raise
+            raise RoomsError("NOT_FOUND", "Choose an active top-level chat in this project.") from None
         if not self._eligible(project, session):
             raise RoomsError("FORBIDDEN", "Choose an active top-level chat in this project.")
         title = session_title(session)
@@ -148,10 +190,10 @@ class RoomsServer:
             return self.store.reopen_room(room_id, owner)
         raise RoomsError("INVALID", "unknown room operation")
 
-    def _chat(self, op: str, room: dict, actor: str, data: dict):
+    def _chat(self, agent: OpenCode, op: str, room: dict, actor: str, data: dict):
         room_id, session_id = room["id"], room["sessionId"]
         if op == "chat.history":
-            messages = conversation(self.opencode.messages(session_id))
+            messages = conversation(agent.messages(session_id))
             # Membership may have changed while waiting for OpenCode.
             room, submissions = self.store.room_and_submissions(room_id, actor)
             return {"room": room, "messages": messages, "submissions": submissions}
@@ -165,42 +207,42 @@ class RoomsServer:
                 raise RoomsError("FORBIDDEN", "only the author can confirm")
             if submission["state"] != UNCERTAIN:
                 return submission
-            if not self.opencode.reconcile(session_id, submission["message_id"]):
+            if not agent.reconcile(session_id, submission["message_id"]):
                 raise RoomsError("INVALID", "delivery remains uncertain; no automatic resend")
             return self.store.transition(room_id, actor, nonce, ACCEPTED)
         if op == "chat.send":
-            return self._send(room_id, session_id, actor, nonce, text_field(data))
+            return self._send(agent, room_id, session_id, actor, nonce, text_field(data))
         raise RoomsError("INVALID", "unknown chat operation")
 
-    def _send(self, room_id: str, session_id: str, actor: str, nonce: str, text: str) -> dict:
+    def _send(self, agent: OpenCode, room_id: str, session_id: str, actor: str, nonce: str, text: str) -> dict:
         submission, claimed = self.store.claim_submission(room_id, actor, nonce, text)
         if not claimed:
             return submission
         try:
-            self.opencode.prompt(session_id, submission["message_id"], f"[{actor}] {submission['text']}")
+            agent.prompt(session_id, submission["message_id"], f"[{actor}] {submission['text']}")
         except Exception:
             self.store.finish_dispatch(room_id, nonce, UNCERTAIN)
             raise
         self.store.finish_dispatch(room_id, nonce, ACCEPTED)
         return self.store.submission_by_nonce(room_id, actor, nonce)
 
-    def _agent_request(self, op: str, room: dict, actor: str, data: dict):
+    def _agent_request(self, agent: OpenCode, op: str, room: dict, actor: str, data: dict):
         session_id = room["sessionId"]
         if op in {"forms.list", "requests.list"}:
-            fetch = self.opencode.forms if op == "forms.list" else self.opencode.permissions
+            fetch = agent.forms if op == "forms.list" else agent.permissions
             items = fetch(session_id)
             self.store.require_active(room["id"], actor)
             return items
         if op == "forms.reply":
             if not isinstance(data.get("answer"), dict):
                 raise RoomsError("INVALID", "answer must be an object")
-            self.opencode.form_reply(session_id, required(data, "formId"), data["answer"])
+            agent.form_reply(session_id, required(data, "formId"), data["answer"])
             return {"resolved": True}
         if op == "requests.reply":
             decision = required(data, "decision")
             if decision not in {"once", "reject"}:
                 raise RoomsError("INVALID", "only once or reject are supported")
-            self.opencode.permission_reply(session_id, required(data, "requestId"), decision)
+            agent.permission_reply(session_id, required(data, "requestId"), decision)
             return {"resolved": True, "actor": actor}
         raise RoomsError("INVALID", "unknown operation")
 

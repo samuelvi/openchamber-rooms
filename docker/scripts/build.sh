@@ -40,6 +40,7 @@ with zipfile.ZipFile("rooms-web.zip") as archive:
 with tarfile.open("rooms-server.tar.gz") as archive:
     assert "docs/administration.md" in archive.getnames()
     assert archive.getmember("deploy/openchamber-rooms.service").isfile()
+    assert archive.getmember("deploy/project-bridge.mjs").isfile()
     assert archive.getmember("deploy/openchamber-rooms.initd").mode & 0o111
     config = json.load(archive.extractfile("config.example.json"))
     assert config["owner"] == "room1"
@@ -48,8 +49,9 @@ with tarfile.open("rooms-server.tar.gz") as archive:
         archive.extractall(install, filter="data")
         subprocess.run(["./roomsctl", "--help"], cwd=install, stdout=subprocess.DEVNULL, check=True)
         assert not any(Path(path).is_absolute() for path in [
-            config["socket_path"], config["database_path"], config["opencode_password_file"],
-            *(path for entry in config["projects"].values() for path in entry.values()),
+            config["socket_path"], config["database_path"],
+            *(entry[key] for entry in config["projects"].values()
+              for key in ("directory", "specs", "opencode_password_file", "opencode_socket")),
         ])
 assert sorted(Path("SHA256SUMS").read_text().splitlines()) == sorted(
     f"{hashlib.sha256(Path(name).read_bytes()).hexdigest()}  {name}"

@@ -28,7 +28,8 @@ class ExampleConfigTests(unittest.TestCase):
             config = load_config(path)
             self.assertEqual(config.socket_path, root / socket_path.lstrip("/"))
             self.assertEqual(config.database_path, root / "var/lib/openchamber-rooms/rooms.sqlite3")
-            self.assertEqual(config.opencode_password_file, path.parent / "opencode.password")
+            self.assertEqual(config.agents["main"].password_file, path.parent / "main.password")
+            self.assertEqual(config.agents["main"].socket_path, root / "run/rooms-main/api.sock")
             self.assertEqual(config.session_directories, {"main": root / "srv/openchamber-rooms/main"})
             specs = config.session_directories["main"] / "specs"
             self.assertEqual(config.projects, {"main": specs})
@@ -110,11 +111,11 @@ class ConfigTests(unittest.TestCase):
 
     def test_password_file_is_required(self):
         raw = json.loads((ROOT / "config.example.json").read_text())
-        del raw["opencode_password_file"]
+        del raw["projects"]["main"]["opencode_password_file"]
         with TemporaryDirectory() as folder:
             path = Path(folder) / "rooms.json"
             path.write_text(json.dumps(raw))
-            with self.assertRaisesRegex(KeyError, "opencode_password_file"):
+            with self.assertRaisesRegex(ValueError, "configuration paths"):
                 load_config(path)
 
     def test_move_configuration_between_user_roots(self):

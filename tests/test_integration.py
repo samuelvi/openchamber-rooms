@@ -157,12 +157,22 @@ class ConsistencyTests(RoomsTestCase):
             self.call("room1", "rooms.revoke", roomId=room["id"], username="user1")
             return [{"id": "private", "type": "user", "text": "private"}]
 
-        for op, method in [("forms.list", "forms"), ("requests.list", "permissions"), ("chat.history", "messages")]:
+        for op, method in [("forms.list", "forms"), ("chat.history", "messages")]:
             with self.subTest(op=op), patch.object(self.server.opencode, method, delayed_response, create=True):
                 self.call("room1", "rooms.invite", roomId=room["id"], username="user1")
                 with self.assertRaises(RoomsError) as error:
                     self.call("user1", op, roomId=room["id"])
                 self.assertEqual(error.exception.code, "FORBIDDEN")
+
+    def test_only_the_owner_can_review_agent_permissions(self):
+        args = {"roomId": self.share_room("user1")["id"]}
+        with patch.object(self.server.opencode, "permissions", create=True, return_value=[{"id": "p"}]) as fetch:
+            self.assertEqual(self.call("user1", "requests.list", **args), [])
+            fetch.assert_not_called()
+            self.assertEqual(self.call("room1", "requests.list", **args), [{"id": "p"}])
+        with self.assertRaises(RoomsError) as error:
+            self.call("user1", "requests.reply", **args, requestId="p", decision="once")
+        self.assertEqual(error.exception.code, "FORBIDDEN")
 
     def test_reconciliation_is_repeatable_and_never_resends(self):
         room = self.share_room()

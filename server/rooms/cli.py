@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from .config import check_config, load_config
+from .errors import RoomsError
 from .server import RoomsServer
 
 
@@ -23,5 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         print("OK: configuration is valid")
     else:
-        RoomsServer(config).serve()
+        try:
+            RoomsServer(config).serve()
+        except RoomsError as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            return 1
     return 0

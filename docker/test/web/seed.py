@@ -1,16 +1,14 @@
-"""Prepare the development room through the same Unix socket as the extension."""
+"""Share the demo projects' sessions over the extension's Unix socket."""
 import json
 import socket
 from pathlib import Path
 
 OWNER = Path("/home/room1")
-NAME = "Sala de prueba"
-MEMBER = "user1"
 
 
 def main():
     config = json.loads((OWNER / "rooms.json").read_text())
-    session_id = json.loads((OWNER / "sessions.json").read_text())[0]  # Review A
+    session_a, _, session_b = json.loads((OWNER / "sessions.json").read_text())
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(15)
         client.connect(config["socket_path"])
@@ -23,10 +21,11 @@ def main():
                     raise RuntimeError(f"{op}: {reply['error']['message']}")
                 return reply["data"]
 
-            room = call("rooms.share", projectId="A", sessionId=session_id, name=NAME)
-            if not any(member["username"] == MEMBER for member in room["members"]):
-                room = call("rooms.invite", roomId=room["id"], username=MEMBER)
-            print(f"Demo: {room['name']} · A · {room['sessionTitle']} · room1 + {MEMBER}")
+            for project, session, user in [("A", session_a, "user1"), ("B", session_b, "user2")]:
+                room = call("rooms.share", projectId=project, sessionId=session, name=f"Sala {project}")
+                if not any(member["username"] == user for member in room["members"]):
+                    room = call("rooms.invite", roomId=room["id"], username=user)
+                print(f"Demo: {room['name']} · {project} · {room['sessionTitle']} · room1 + {user}")
 
 
 if __name__ == "__main__":

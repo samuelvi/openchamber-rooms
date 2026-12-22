@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS leases (
 );
 CREATE INDEX IF NOT EXISTS recent_author_submissions ON submissions(room_id, actor, created_at DESC);
 CREATE INDEX IF NOT EXISTS active_members ON members(username, room_id) WHERE active=1;
+CREATE TABLE IF NOT EXISTS project_bindings (
+  project_id TEXT PRIMARY KEY, directory TEXT NOT NULL, specs TEXT NOT NULL, endpoint TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL,
   action TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL,
@@ -74,7 +77,7 @@ def locked(method):
 
 
 class Store:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, bindings: dict[str, tuple[str, str, str]] | None = None):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         with ExitStack() as cleanup:
@@ -86,14 +89,33 @@ class Store:
             self.db = sqlite3.connect(path, check_same_thread=False)
             cleanup.callback(self.db.close)
             self.db.row_factory = sqlite3.Row
-            self._initialize()
+            self._initialize(bindings)
             cleanup.pop_all()
 
-    def _initialize(self) -> None:
+    def _check_bindings(self, bindings: dict[str, tuple[str, str, str]] | None) -> None:
+        # Refuse stale invitations before even migrating or recovering pending sends.
+        tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "project_bindings" not in tables:
+            if bindings and "rooms" in tables and self.db.execute("SELECT 1 FROM rooms LIMIT 1").fetchone():
+                raise RoomsError("INVALID", "missing project bindings; use a fresh Rooms database")
+            return
+        if bindings is None:
+            if self.db.execute("SELECT 1 FROM project_bindings LIMIT 1").fetchone():
+                raise RoomsError("INVALID", "this database requires dedicated project agents")
+            return
+        for row in self.db.execute("""
+            SELECT DISTINCT r.project_id, b.directory, b.specs, b.endpoint
+            FROM rooms r LEFT JOIN project_bindings b ON b.project_id=r.project_id
+        """):
+            if bindings.get(row[0]) != tuple(row[1:]):
+                raise RoomsError("INVALID", "project binding changed or missing; use a fresh Rooms database")
+
+    def _initialize(self, bindings: dict[str, tuple[str, str, str]] | None) -> None:
         # Even enabling WAL in SCHEMA modifies the database on disk.
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > 1:
             raise RoomsError("INVALID", "database requires a newer Rooms server")
+        self._check_bindings(bindings)
         self.db.executescript(SCHEMA)
         if version == 0:
             self.db.executescript("""
@@ -105,6 +127,10 @@ class Store:
                 PRAGMA user_version=1;
                 COMMIT;
             """)
+        if bindings is not None:
+            self.db.execute("DELETE FROM project_bindings")
+            self.db.executemany("INSERT INTO project_bindings VALUES (?,?,?,?)",
+                                [(key, *values) for key, values in bindings.items()])
         # A previous process may have stopped after upstream acceptance.
         self.db.execute("UPDATE submissions SET state=? WHERE state=?", (UNCERTAIN, DISPATCHING))
         self.db.commit()

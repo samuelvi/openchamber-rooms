@@ -163,7 +163,7 @@ export function renderRooms(list: Room[], room?: Room) {
     button.setAttribute("aria-current", String(room?.id === item.id));
     const meta = document.createElement("small");
     const state = item.state === "active" ? t("Active", "Activa") : t("Closed", "Cerrada");
-    meta.textContent = `${item.projectId} · ${state} · ${item.members.length}`;
+    meta.textContent = `${t("Project", "Proyecto")} ${item.projectId} · ${state} · ${item.members.length}`;
     button.append(item.name, meta);
     button.onclick = () => void navigate(item.id);
     return button;
@@ -182,7 +182,7 @@ export function renderRooms(list: Room[], room?: Room) {
     owner ? t("Create a room from an existing chat.", "Crea una sala a partir de un chat existente.") :
       t("Ask the owner to invite you.", "Pide al propietario que te invite.");
   element("room-title").textContent = room?.name ?? "";
-  element("target").textContent = room ? `${room.projectId} · ${room.sessionTitle}` : "";
+  element("target").textContent = room ? `${t("Project", "Proyecto")} ${room.projectId} · ${room.sessionTitle}` : "";
   element("target").title = room?.sessionId ?? "";
   menu.hidden = !owner;
   const active = room?.state === "active";

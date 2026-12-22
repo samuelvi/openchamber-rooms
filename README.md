@@ -2,12 +2,13 @@
 
 Share an owner's OpenCode session with OpenChamber Web users. Each user keeps their own instance.
 
-**Status:** prototype. A two-user Docker test covers chat and spec editing with synthetic data. Checks through
-the managed OpenChamber proxy covered read access.
+**Status:** prototype. This checkout requires a separate OpenCode worker for each shared project.
+The [Docker demo](docs/dev-demo.md) uses two isolated workers and three Web accounts.
+Release v0.3.0 predates this change.
 
 ## Documentation
 
-- [Two-user Docker demo](docs/dev-demo.md) — start a ready-to-use room with an owner and an invited member.
+- [Project isolation demo](docs/dev-demo.md) — test two rooms with different members in Docker.
 - [Docker build and test environment](docs/docker-build.md) — build packages, run tests and publish a release.
 - [Administration](docs/administration.md) — configure accounts, install the service and upgrade or roll back.
 - [Validation status](docs/validation.md) — check tested versions, coverage and remaining integration checks.
@@ -20,8 +21,9 @@ OpenChamber Rooms uses the familiar chat-room model: a room brings an owner and 
 existing OpenCode session. Creating a room keeps the conversation in its original session. Each
 participant uses their own OpenChamber Web instance to access the same shared conversation.
 
-The owner controls membership. Members collaborate with the owner's agent and its permissions, so rooms are intended for
-trusted collaborators. A room is not a separate filesystem or an isolated agent environment.
+The owner controls membership and decides agent permission requests. Each room uses one project and one session.
+Rooms sends requests to that project's private OpenCode socket. The deployment must isolate each worker's files,
+credentials, tools and network. Rooms sharing one project share its files and agent privileges.
 
 Open **Rooms → + Create room**, select the project and chat, check the suggested name and choose **Create room**.
 Alternatively, open a chat's **Export → Share in Rooms** action to preselect that chat.
@@ -49,8 +51,10 @@ GitHub Actions tests the tagged code, builds the packages and publishes them wit
 
 ## Local development
 
-Run `make dev-demo-up` for the [two-user Docker demo](docs/dev-demo.md) with a shared room ready to use.
-For a manual session with no rooms, use `make test-web-up`. Run `make test-web` for a disposable two-user browser
+Run `make dev-demo-up` for the [Docker demo](docs/dev-demo.md) with rooms A and B ready to use.
+The owner sees both [sample projects](docs/dev-demo.md#where-to-find-the-projects) in the sidebar.
+Members open their assigned project through **Rooms → Specs → proyecto.md**.
+For a manual session with no rooms, use `make test-web-up`. Run `make test-web` for a disposable three-account browser
 test. See [Web tests](docs/docker-build.md#web-tests).
 
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
@@ -59,7 +63,7 @@ tests.
 The server requires Linux and Python 3.12+. For the full backend suite, use Docker: some tests require Linux peer
 credentials and separate UIDs. The bridge test uses Node, and the panel test uses Chrome or Chromium and a built
 bundle. Local packaging requires Bun and the locked dependencies in `extension/`. Production requires
-separate Linux accounts, OpenChamber Web 2.11.0 or later with extensions enabled, and a compatible OpenCode server.
+separate Linux accounts, OpenChamber Web 2.11.0 or later with extensions enabled, and isolated OpenCode workers.
 
 ```bash
 npm ci --prefix extension --ignore-scripts
@@ -112,12 +116,12 @@ names; `room1` is not a room ID.
 
 4. In Rooms, the owner shares a session and invites collaborators (for example, `user1` and `user2`).
 
-Invite only trusted people: they share the owner's session history and agent permissions. Spec locking applies only to
-cooperating Rooms API clients, not external editors or agent writes.
+Invite only people cleared for the project's data, existing session history and enabled agent tools.
+Spec locking covers cooperating Rooms API clients. External editors and agent writes bypass it.
 
 ## Validation limitations
 
-- Configure either a direct OpenCode connection or the owner's protected local OpenChamber proxy on the server.
-  The panel never receives OpenCode credentials.
+- [Configure isolated workers](docs/administration.md#project-workers) before inviting members.
+  The panel never receives OpenCode credentials. Rooms cannot verify the worker's mounts or network policy.
 - The browser suite uses real OpenChamber and OpenCode servers with a deterministic local model provider.
   Fast tests use an injected adapter and simulated host. There is no fallback mode for deployment.
