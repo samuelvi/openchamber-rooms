@@ -24,8 +24,9 @@ lint-code:
 	ruff check $(PYTHON_SOURCES)
 	mypy $(PYTHON_SOURCES)
 	extension/node_modules/.bin/tsc --project extension/tsconfig.json
-	node --check extension/panel/main.js
-	node --check extension/service/main.js
+	for file in extension/panel/main.js extension/service/main.js deploy/*.mjs docker/test/web/*.mjs; do \
+		node --check "$$file" || exit 1; \
+	done
 	extension/node_modules/.bin/biome lint --error-on-warnings extension tests contracts config.example.json docker/test/web/*.mjs deploy/*.mjs
 	shellcheck docker/scripts/*.sh
 	sh -n deploy/openchamber-rooms.initd

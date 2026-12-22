@@ -91,14 +91,16 @@ make lint
 ```
 
 - `make lint-code` runs Ruff and mypy on Python, including tests and `roomsctl`. TypeScript checks the panel,
-  including indexed access. Node checks the bundled panel and service syntax. Biome checks TypeScript, JavaScript,
-  HTML and JSON. ShellCheck checks Bash scripts, `sh -n` checks OpenRC syntax and yamllint checks YAML files.
+  including indexed access. Node checks the bundled panel, service, deployment modules and Web test scripts.
+  Biome checks TypeScript, JavaScript, HTML and JSON. ShellCheck checks Bash scripts, `sh -n` checks OpenRC
+  syntax and yamllint checks YAML files.
 - `make lint-docs` checks Markdown structure, local links and heading anchors with rumdl, Bash examples with
   ShellCheck and spelling with codespell. It also loads `config.example.json` in a temporary directory to compare
   paths and account settings with the extension manifest and systemd unit. It needs only the Python tool environment.
 
 Both checks run without rewriting files. Edit the panel sources in `extension/panel/*.ts` and rebuild to update
-the generated `main.js`. GitHub Actions runs the checks on pushes and pull requests.
+the generated `main.js`. On pushes and pull requests, GitHub Actions runs the checks and Docker tests, builds the
+packages and rejects a committed panel bundle that differs from the Docker build.
 
 ## Web installation
 
