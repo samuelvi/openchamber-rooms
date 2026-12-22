@@ -25,24 +25,34 @@ invite `user1`.
 | Linux group | `room-members` |
 | Owner | `room1`, first Web URL |
 | Member | `user1`, second Web URL |
+| Web password for both accounts | `rooms-demo` |
 | Room | `Sala de prueba`, project `A`, chat `Review A` |
 | Chat | `Native marker` followed by `Rooms test reply` |
 | Editable spec | `Specs → note.md`, initially `Project A` |
 
-## Sign-in and verification
+## OpenChamber Web password
 
-In a private terminal, display the two URLs and their generated passwords:
+At **Unlock OpenChamber** (**Desbloquear OpenChamber**), enter **`rooms-demo`** for either URL. The URL selects
+the account. The password stays the same after a reset, even when the ports change.
+
+This password is public. Keep the demo on `127.0.0.1` and use synthetic data only. The separate `make test-web-up`
+environment and the internal OpenCode servers still use generated passwords.
+
+To check the URLs and passwords of the running container, including an older demo:
 
 ```bash
 make dev-demo-access
 ```
 
-Each password appears below its URL. Keep the output out of logs, screenshots and chat. Use separate browser
-profiles because both addresses use `127.0.0.1` and cookies can be shared across ports.
+Each password appears below its URL. An older demo keeps its generated passwords until the container is replaced.
 
-1. Sign in at `Owner` with the first password. Open **Rooms → Sala de prueba → Members**.
+## Sign-in and verification
+
+Use separate browser profiles because both addresses use `127.0.0.1` and cookies can be shared across ports.
+
+1. Sign in at `Owner` with `rooms-demo`. Open **Rooms → Sala de prueba → Members**.
    Expect `room1` as owner and `user1` as member.
-2. Sign in at `Member` with the second password. Open **Rooms → Sala de prueba → Chat**.
+2. Sign in at `Member` with `rooms-demo`. Open **Rooms → Sala de prueba → Chat**.
    The initial messages should already be visible. The member has no room management menu.
 3. Send `Hello from the demo` as `user1`. In the owner's **Chat**, look for `[user1] Hello from the demo`
    and a new `Rooms test reply`. The local model returns fixed text. Use **Refresh** if needed.
@@ -51,13 +61,13 @@ profiles because both addresses use `127.0.0.1` and cookies can be shared across
 
 ## Shutdown and reset
 
-The following command discards the demo container, chats, files and credentials:
+The following command discards the demo container, chats and files:
 
 ```bash
 make dev-demo-down
 ```
 
-To reset the demo, run `make dev-demo-up` after shutdown and retrieve the new credentials.
+To reset the demo, run `make dev-demo-up` after shutdown and use the URLs printed at startup.
 Running `make dev-demo-up` on an unchanged, running demo reuses the active room and restores a missing invitation.
 It preserves a renamed room. If the room is closed, reopen it as the owner or reset the demo. Rebuilding after
 source changes can replace the container and its contents.

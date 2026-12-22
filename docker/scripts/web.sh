@@ -4,8 +4,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 checkout="$(printf %s "$root" | sha256sum | cut -c1-12)"
 project="rooms-web-${checkout}"
+export ROOMS_DEV_DEMO=0
 if [[ "$1" == dev-demo-* ]]; then
   project="${project}-demo"
+  ROOMS_DEV_DEMO=1
 fi
 compose() {
   docker compose -p "$project" -f "$root/docker/test/web/compose.yml" "$@"

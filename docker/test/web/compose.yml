@@ -5,6 +5,8 @@ services:
       context: ../../..
       dockerfile: docker/test/web/Dockerfile
     init: true
+    environment:
+      ROOMS_DEV_DEMO: "${ROOMS_DEV_DEMO:-0}"
     shm_size: 1gb
     healthcheck:
       test: ["CMD", "test", "-f", "/run/web-ready"]

@@ -118,7 +118,8 @@ def main():
                OPENCODE_SERVER_PASSWORD=secret)
         client = OpenCode(origin, secret)
         wait_for(lambda client=client: client.request("GET", "/api/session?limit=1") is not None, origin)
-        ui_password = secrets.token_urlsafe(24)
+        # Public fixture value for the loopback demo only. OpenCode credentials stay random.
+        ui_password = "rooms-demo" if os.environ.get("ROOMS_DEV_DEMO") == "1" else secrets.token_urlsafe(24)
         write(Path(f"/run/web-{3101 + i}"), ui_password, "root")
         launch(user, ["openchamber", "serve", "--foreground", "--port", str(3101 + i), "--host", "0.0.0.0"],
                OPENCODE_HOST=origin, OPENCODE_SKIP_START="true", OPENCODE_PASSWORD=secret,
