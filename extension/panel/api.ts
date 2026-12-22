@@ -14,13 +14,16 @@ export const element = <T extends HTMLElement = HTMLElement>(id: string) => {
 
 type Role = "owner" | "member";
 type Member = { username: string; role: Role };
-export type Room = {
-  id: string;
-  name: string;
-  revision: number;
+export type Project = {
   sessionTitle: string;
   projectId: string;
   sessionId: string;
+};
+export type Room = Project & {
+  id: string;
+  name: string;
+  revision: number;
+  projects: Project[];
   state: "active" | "closed";
   role: Role;
   members: Member[];
@@ -62,7 +65,7 @@ export type Form = { id: string; title: string; fields: Field[] };
 
 type Results = {
   me: Member;
-  "projects.list": { id: string }[];
+  "projects.list": { id: string; label?: string }[];
   "sessions.list": { id: string; title: string }[];
   "rooms.delete": { deleted: string };
   "rooms.list": Room[];
@@ -71,7 +74,7 @@ type Results = {
   "forms.list": Form[];
   "specs.list": Pick<Spec, "name" | "version">[];
   "specs.release": { released: boolean };
-} & Record<`rooms.${"share" | "update" | "invite" | "revoke" | "close" | "reopen"}`, Room>
+} & Record<`rooms.${"share" | "update" | "invite" | "revoke" | "close" | "reopen" | "addProject" | "removeProject"}`, Room>
   & Record<`chat.${"send" | "confirm"}`, Submission>
   & Record<`specs.${"read" | "save"}`, Spec>
   & Record<`specs.${"acquire" | "renew"}`, Lease>

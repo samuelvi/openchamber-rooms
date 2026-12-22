@@ -81,7 +81,8 @@ async function reply(section: HTMLElement, op: "requests.reply" | "forms.reply",
   }
 }
 
-function renderPermission(roomId: string, permission: Permission) {
+type Target = { roomId: string; projectId: string; sessionId: string };
+function renderPermission(target: Target, permission: Permission) {
   const section = document.createElement("section");
   const text = document.createElement("p");
   text.textContent = `${permission.action}: ${(permission.resources || []).join(", ")}`;
@@ -90,14 +91,14 @@ function renderPermission(roomId: string, permission: Permission) {
     const button = document.createElement("button");
     button.textContent = label;
     button.onclick = () => void reply(section, "requests.reply", {
-      roomId, requestId: permission.id, decision,
+      ...target, requestId: permission.id, decision,
     });
     section.append(button);
   }
   return section;
 }
 
-function renderForm(roomId: string, item: Form) {
+function renderForm(target: Target, item: Form) {
   const form = document.createElement("form");
   const title = document.createElement("h3");
   title.textContent = item.title;
@@ -136,19 +137,19 @@ function renderForm(roomId: string, item: Form) {
   submit.onclick = () => {
     if (unsupported) return;
     const answer = collectAnswers(controls);
-    if (form.reportValidity()) void reply(form, "forms.reply", { roomId, formId: item.id, answer });
+    if (form.reportValidity()) void reply(form, "forms.reply", { ...target, formId: item.id, answer });
   };
   return form;
 }
 
-export function renderRequests(container: HTMLElement, roomId: string, permissions?: Permission[], forms?: Form[]) {
+export function renderRequests(container: HTMLElement, target: Target, permissions?: Permission[], forms?: Form[]) {
   // Keep the controls, focus and in-flight replies of unchanged requests.
-  function update<T>(tag: "section" | "form", items: T[], render: (room: string, item: T) => HTMLElement) {
+  function update<T>(tag: "section" | "form", items: T[], render: (room: Target, item: T) => HTMLElement) {
     const children = container.querySelectorAll<HTMLElement>(`:scope > ${tag}`);
     const previous = new Map(Array.from(children, node => [node.dataset.signature, node]));
     const nodes = items.map(item => {
-      const signature = JSON.stringify([roomId, item]);
-      const node = previous.get(signature) ?? render(roomId, item);
+      const signature = JSON.stringify([target, item]);
+      const node = previous.get(signature) ?? render(target, item);
       previous.delete(signature);
       node.dataset.signature = signature;
       return node;

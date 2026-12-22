@@ -38,6 +38,7 @@ function service({op, input}) {
     case "rooms.list": return rooms;
     case "rooms.share":
       rooms.push({id: `room_${input.sessionId}`, sessionId: input.sessionId, projectId: input.projectId,
+                  projects: [{sessionId: input.sessionId, projectId: input.projectId, sessionTitle: input.sessionId}],
                   name: input.name, revision: 1, sessionTitle: input.sessionId,
                   state: "active", role: "owner", members: [{username: "room1", role: "owner"}]});
       return rooms.at(-1);

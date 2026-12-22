@@ -94,6 +94,12 @@
         </div>
         <p id="closed" class="muted" hidden data-es="Sala cerrada. Al reabrirla tendrás que volver a invitar a los miembros.">Room closed. Reopening requires new invitations.</p>
         <div id="active" class="stack">
+          <div class="toolbar">
+            <label for="room-project" data-es="Proyecto">Project</label>
+            <select class="grow" id="room-project"></select>
+            <button type="button" id="add-project" hidden data-es="+ Añadir proyecto">+ Add project</button>
+            <button type="button" id="remove-project" hidden data-es="Quitar proyecto">Remove project</button>
+          </div>
           <nav class="toolbar">
             <button type="button" id="chat-tab">Chat</button>
             <button type="button" id="members-tab"></button>
@@ -109,7 +115,7 @@
           <section id="members-view" class="stack" hidden>
             <div id="members" class="stack"></div>
             <div id="invite-form" class="stack" hidden>
-              <p class="muted" data-es="Los invitados verán el historial y podrán usar las herramientas del agente del proyecto. Solo el propietario puede aprobar permisos.">Guests can see the chat history and use the project agent's tools. Only the owner can approve permissions.</p>
+              <p class="muted" data-es="Los invitados podrán leer los archivos y el historial de todos los proyectos de esta sala y usar sus agentes. Solo el propietario puede aprobar permisos.">Guests can read files and chat history and use agents for every project in this room. Only the owner can approve permissions.</p>
               <div class="toolbar"><input id="member" class="grow" aria-label="Member username" placeholder="Username" maxlength="64" required>
               <button type="button" class="primary" id="invite" data-es="Invitar">Invite</button></div>
             </div>

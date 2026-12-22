@@ -23,7 +23,7 @@ let refreshId = 0;
 let refreshing = false;
 let lastHistory = "";
 
-type Pending = Pick<Submission, "nonce" | "text"> & { roomId: string };
+type Pending = Pick<Submission, "nonce" | "text"> & { roomId: string; projectId: string; sessionId: string };
 const pending = new Map<string, Pending>();
 const busy = new Set<string>();
 
@@ -33,8 +33,8 @@ function isFinal(state: Submission["state"]) {
 
 function updateControls() {
   const active = selected?.state === "active";
-  const waiting = selected && pending.has(selected.id);
-  const sending = selected && busy.has(selected.id);
+  const waiting = selected && pending.has(selected.sessionId);
+  const sending = selected && busy.has(selected.sessionId);
   prompt.disabled = !active || !!waiting;
   send.disabled = prompt.disabled || !!sending;
   check.hidden = !waiting || !active;
@@ -42,24 +42,27 @@ function updateControls() {
 }
 
 function selectRoom(room?: Room) {
-  if (selected?.id !== room?.id || selected?.state !== room?.state) {
+  if (selected?.id !== room?.id || selected?.state !== room?.state || selected?.sessionId !== room?.sessionId) {
     closeEditor();
     messageList.replaceChildren();
     lastHistory = "";
     requestPanel.replaceChildren();
     specList.replaceChildren();
     sendStatus.textContent = "";
-    prompt.value = room ? pending.get(room.id)?.text ?? "" : "";
+    prompt.value = room ? pending.get(room.sessionId)?.text ?? "" : "";
   }
   selected = room;
   updateControls();
 }
 
-function renderRoomList(list: Room[], preferred?: string) {
+function renderRoomList(list: Room[], preferred?: string, sessionId?: string) {
   const byId = new Map(list.map(room => [room.id, room]));
-  const room = preferred === undefined ? list[0] : byId.get(preferred);
-  for (const id of pending.keys()) {
-    if (byId.get(id)?.state !== "active") pending.delete(id);
+  const base = preferred === undefined ? list[0] : byId.get(preferred);
+  const target = base?.projects.find(p => p.sessionId === sessionId);
+  const room = base && target ? { ...base, ...target } : base;
+  for (const [id, item] of pending) {
+    const active = byId.get(item.roomId);
+    if (active?.state !== "active" || !active.projects.some(p => p.sessionId === id)) pending.delete(id);
   }
   selectRoom(room);
   renderRooms(list, room);
@@ -67,15 +70,16 @@ function renderRoomList(list: Room[], preferred?: string) {
 }
 
 function renderHistory({ room, messages, submissions }: History) {
-  const last = pending.get(room.id);
+  const last = pending.get(room.sessionId);
   const submission = submissions.find(item =>
     item.actor === username && (last ? item.nonce === last.nonce : item.state === "uncertain"));
-  if (submission && !busy.has(room.id)) {
+  if (submission && !busy.has(room.sessionId)) {
     if (isFinal(submission.state)) {
-      pending.delete(room.id);
+      pending.delete(room.sessionId);
       if (prompt.value === submission.text) prompt.value = "";
     } else if (!last && !prompt.value) {
-      pending.set(room.id, { roomId: room.id, nonce: submission.nonce, text: submission.text });
+      pending.set(room.sessionId, { roomId: room.id, projectId: room.projectId, sessionId: room.sessionId,
+        nonce: submission.nonce, text: submission.text });
       prompt.value = submission.text;
     }
     sendStatus.textContent = submission.state;
@@ -97,21 +101,21 @@ function renderHistory({ room, messages, submissions }: History) {
   if (atBottom) messageList.scrollTop = messageList.scrollHeight;
 }
 
-async function refresh(preferred: string | null = selected?.id ?? "") {
+async function refresh(preferred: string | null = selected?.id ?? "", sessionId = selected?.sessionId) {
   const id = ++refreshId;
   refreshing = true;
   try {
     const list = await call("rooms.list");
     if (id !== refreshId) return;
     element("error").textContent = "";
-    const room = renderRoomList(list, preferred ?? undefined);
+    const room = renderRoomList(list, preferred ?? undefined, sessionId);
     if (room?.state !== "active") return;
-    const input = { roomId: room.id };
+    const input = { roomId: room.id, projectId: room.projectId, sessionId: room.sessionId };
     const [history, permissions, forms, specs] = await Promise.allSettled([
       call("chat.history", input),
       call("requests.list", input),
       call("forms.list", input),
-      call("specs.list", { ...input, projectId: room.projectId }),
+      call("specs.list", input),
     ]);
     if (id !== refreshId) return;
     element("error").textContent = "";
@@ -121,7 +125,7 @@ async function refresh(preferred: string | null = selected?.id ?? "") {
       showError(result.reason);
     }
     if (history.status === "fulfilled") renderHistory(history.value);
-    renderRequests(requestPanel, room.id,
+    renderRequests(requestPanel, input,
       permissions.status === "fulfilled" ? permissions.value : undefined,
       forms.status === "fulfilled" ? forms.value : undefined);
     if (specs.status !== "fulfilled") return;
@@ -142,48 +146,49 @@ async function refresh(preferred: string | null = selected?.id ?? "") {
 }
 
 async function canSwitch() {
-  if (!dirty() && (!prompt.value || (selected && pending.has(selected.id)))) return true;
+  if (!dirty() && (!prompt.value || (selected && pending.has(selected.sessionId)))) return true;
   return confirmDiscard(t("Discard unsaved changes and leave this room?", "¿Descartar cambios y salir de esta sala?"));
 }
 
-bindRooms(async (id, confirm = true) => {
-  if (confirm && selected?.id !== id && !await canSwitch()) return;
+bindRooms(async (id, confirm = true, sessionId) => {
+  if (confirm && (selected?.id !== id || sessionId) && !await canSwitch()) return;
   if (!id) {
     selectRoom();
     renderRooms([]);
   }
-  await refresh(id);
+  await refresh(id, sessionId);
 }, canSwitch);
 
 async function submit(op: "chat.send" | "chat.confirm") {
-  if (selected?.state !== "active" || busy.has(selected.id)) return;
+  if (selected?.state !== "active" || busy.has(selected.sessionId)) return;
   const roomId = selected.id;
-  let item = pending.get(roomId);
+  const { projectId, sessionId } = selected;
+  let item = pending.get(sessionId);
   if (!item) {
     if (op === "chat.confirm" || !prompt.value.trim()) return;
     if (utf8.encode(prompt.value).length > MAX_PROMPT_BYTES) {
       showError(`Message exceeds ${MAX_PROMPT_BYTES / 1024} KiB.`);
       return;
     }
-    item = { roomId, nonce: crypto.randomUUID(), text: prompt.value };
-    pending.set(roomId, item);
+    item = { roomId, projectId, sessionId, nonce: crypto.randomUUID(), text: prompt.value };
+    pending.set(sessionId, item);
   }
-  busy.add(roomId);
+  busy.add(sessionId);
   updateControls();
   try {
     const result = await call(op, item);
-    if (isFinal(result.state)) pending.delete(roomId);
-    if (selected?.id !== roomId) return;
+    if (isFinal(result.state)) pending.delete(sessionId);
+    if (selected?.id !== roomId || selected.sessionId !== sessionId) return;
     sendStatus.textContent = result.state;
     if (result.state === "accepted") prompt.value = "";
     await refresh();
   } catch (error) {
     if (op === "chat.confirm" && hasErrorCode(error, "NOT_FOUND", "FORBIDDEN")) {
-      pending.delete(roomId);
+      pending.delete(sessionId);
     }
-    if (selected?.id === roomId) showError(error);
+    if (selected?.sessionId === sessionId) showError(error);
   } finally {
-    busy.delete(roomId);
+    busy.delete(sessionId);
     updateControls();
   }
 }
@@ -196,7 +201,7 @@ async function initialize() {
   try {
     const identity = await call("me");
     const owner = identity.role === "owner";
-    const projects = owner ? await call("projects.list") : [];
+    const projects = await call("projects.list");
     setIdentity(identity.username, owner, projects);
     username = identity.username;
     await refresh(null);
