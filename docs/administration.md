@@ -152,7 +152,7 @@ Use `sudo systemctl stop openchamber-rooms.service` to stop the server.
 
 The extension manages rooms. To also display shared projects in the native sidebar and Files panel, build a
 dedicated member Web image with the packaged [integration script](../deploy/install-web.mjs). It modifies the
-compiled routes of **@openchamber/web 2.11.0** in that image and rejects other package versions or mismatched
+compiled routes of **@openchamber/web 2.11.0 or 2.11.1** in that image and rejects other package versions or mismatched
 route layouts. Keep an unmodified image for rollback. The demo applies this step during its Docker build.
 For a private build, run the following from the extracted server package against a **fresh copy** of Web:
 
@@ -197,6 +197,11 @@ The server requires Linux, configured users, existing project roots and a protec
 it does not trust a username sent by the browser.
 
 ## Upgrade and rollback
+
+Upgrade the server and extension together. A 0.4.0 panel expects a project list on every room. Earlier servers
+cannot supply that list. Check the new server against the intended configuration before replacing the extension.
+For paths such as `repo/.openchamber-rooms/specs`, set `directory` explicitly to `repo` and `specs` to the
+existing spec path. Check which files and tools each worker will see before enabling collaboration.
 
 Stop Rooms and back up the configuration and database, including any SQLite WAL files. When moving from a shared
 server to isolated workers, use a **new database path**. Create clean project sessions, share them and invite

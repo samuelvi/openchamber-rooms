@@ -11,7 +11,8 @@ RUN ln -s bun /usr/local/bin/bunx && ldconfig \
     && chmod 700 /home/room1 /home/user1 /home/user2 \
     && install -d -o room1 -g room-members -m 750 /run/openchamber-rooms
 WORKDIR /opt/rooms
-RUN npm install -g @opencode/cli@2.6.4 @openchamber/web@2.11.0
+ARG WEB_VERSION=2.11.1
+RUN npm install -g @opencode/cli@2.6.4 "@openchamber/web@${WEB_VERSION}"
 RUN npm install --no-save playwright-core@1.66.1
 COPY extension/package*.json extension/
 RUN npm ci --prefix extension --ignore-scripts

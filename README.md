@@ -4,7 +4,7 @@ Share an owner's OpenCode session with OpenChamber Web users. Each user keeps th
 
 **Status:** prototype. This checkout requires a separate OpenCode worker for each shared project.
 The [Docker demo](docs/dev-demo.md) uses two isolated workers and three Web accounts.
-Release v0.3.0 predates this change.
+Release v0.3.0 predates this change. Install the 0.4.0 server and extension together when building from this checkout.
 
 ## Documentation
 
@@ -110,6 +110,7 @@ names; `room1` is not a room ID.
 
 1. Configure the server using [`docs/administration.md`](docs/administration.md).
    Native project visibility requires the Web integration on each member instance in addition to the extension.
+   Its installer accepts only Web 2.11.0 and 2.11.1 with the expected route layout.
 
 2. Start the server with OpenRC or systemd as described in the guide. For a foreground run from the extracted
    server directory, use the configured owner and socket access group. Proceed only if `check` reports success.

@@ -28,6 +28,8 @@ async function login(port) {
 
 async function openRooms(page, username) {
   await page.goto("/");
+  // On first sign-in the member's initial chat view can replace an early sidebar selection.
+  if (username !== "room1") await page.getByText("Fixture", { exact: true }).first().waitFor();
   await page.getByText("Rooms", { exact: true }).first().click();
   const panel = page.getByRole("main").frameLocator("iframe[title=Rooms]").frameLocator("iframe");
   await panel.locator("#identity").filter({ hasText: username }).waitFor();

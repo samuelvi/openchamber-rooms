@@ -4,7 +4,10 @@ import { join } from "node:path";
 
 const root = process.argv[2];
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-if (pkg.name !== "@openchamber/web" || pkg.version !== "2.11.0") throw new Error("Expected @openchamber/web 2.11.0");
+const versions = ["2.11.0", "2.11.1"];
+if (pkg.name !== "@openchamber/web" || !versions.includes(pkg.version)) {
+  throw new Error(`Expected @openchamber/web ${versions.join(" or ")}`);
+}
 const lib = join(root, "build/server/lib");
 const changes = new Map();
 function prepare(module, replacements) {

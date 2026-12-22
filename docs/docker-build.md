@@ -60,6 +60,8 @@ backups, credentials, previous archives, and unrelated files through an allowlis
 project, runs the browser suite and removes its containers, network and volumes on exit. Screenshots go to the
 temporary directory printed by the command. Image creation needs network access and enough space for Chromium,
 Node 24, Python 3.12 and both applications. The web fixture has its own network and no host project mounts.
+The default Web version is 2.11.1. Run `ROOMS_WEB_VERSION=2.11.0 make test-web` to check the other supported
+native integration. Both versions use OpenCode 2.6.4 and extension SDK 2.11.1.
 
 For two preconfigured rooms with separate members, use the [development demo](dev-demo.md).
 For manual testing starting with no rooms:

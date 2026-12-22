@@ -3,6 +3,8 @@ x-agent: &agent
   build: &build
     context: ../../..
     dockerfile: docker/test/web/Dockerfile
+    args:
+      WEB_VERSION: "${ROOMS_WEB_VERSION:-2.11.1}"
   network_mode: none
   init: true
   security_opt: ["no-new-privileges:true"]

@@ -249,7 +249,8 @@ def main():
     for port in (3101, 3102, 3103):
         install(f"http://127.0.0.1:{port}", Path(f"/run/web-{port}").read_text(), owner=port == 3101)
     Path("/run/web-ready").touch()
-    print("Ready: OpenChamber Web 2.11.0 / OpenCode 2.6.4 / room1 + user1 + user2")
+    web = json.loads(Path("/usr/local/lib/node_modules/@openchamber/web/package.json").read_text())
+    print(f"Ready: OpenChamber Web {web['version']} / OpenCode 2.6.4 / room1 + user1 + user2")
     while True:
         if rooms.poll() is not None:
             children.remove(rooms)

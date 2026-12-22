@@ -30,7 +30,8 @@ original interface.
 Uncertain submissions are not resent automatically. “Check uncertain delivery” searches the upstream message and inbox
 IDs. If neither confirms acceptance, the submission remains uncertain. A process restart marks in-flight submissions
 uncertain. Cancellation applies only before dispatch. The panel can recover uncertain sends from the current user's 25
-most recent submissions in the room. OpenCode acceptance means the message was queued, not that the agent finished.
+most recent submissions in the selected room chat. OpenCode acceptance means the message was queued, not that
+the agent finished.
 
 Spec responses identify files by `name`. Both `specs.acquire` and `specs.renew` return `token`, `generation` and
 `expiresAt`. Renewing an active reservation changes only its expiry time.
@@ -48,13 +49,14 @@ participate. A process lock enforces one server per database; use a distinct soc
   is simulated.
 - `make docker-build` type-checks TypeScript, bundles the panel and checks the SDK manifest and archives.
 - After building, `python3 -m unittest tests.test_panel -v` uses local Chrome or Chromium with a temporary profile. The
-  fixture drives the real SDK via `postMessage` and simulates the OpenChamber host and service. It exercises two Share
-  actions, a conditional form field, a late history response, message routing, a disconnected editor and a large save.
+  fixture drives the real SDK via `postMessage` and simulates the OpenChamber host and service. It exercises two
+  initial Share actions, a conditional form field, a late history response, a disconnected editor and a large save.
+  It also checks that sharing an existing secondary chat selects it and sends the next prompt to its project.
   The test skips when the browser is absent.
 
 ## Live integration checks
 
-The local Docker suite exercised OpenChamber Web 2.11.0, OpenCode 2.6.4 and extension SDK 2.11.1 on Linux.
+Docker tests covered OpenChamber Web 2.11.0 and 2.11.1 with OpenCode 2.6.4 and extension SDK 2.11.1 on Linux.
 The owner created a room from the sidebar, reused it from **Export → Share in Rooms**, renamed it and verified
 the result after restarting Rooms. A second Linux user joined by invitation, sent a message to the selected chat
 and edited a Markdown file. The owner saw the message once in the native conversation and read the updated file.
