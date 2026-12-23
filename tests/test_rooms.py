@@ -97,7 +97,8 @@ class RoomsTests(RoomsTestCase):
         self.assertEqual(forbidden.exception.code, "FORBIDDEN")
         with self.assertRaises(RoomsError) as missing:
             self.call("user2", "rooms.get", roomId="absent")
-        self.assertEqual(missing.exception.code, "NOT_FOUND")
+        self.assertEqual(missing.exception.code, forbidden.exception.code)
+        self.assertEqual(str(missing.exception), str(forbidden.exception))
 
     def test_send_is_idempotent(self):
         room = self.share_room("user1")

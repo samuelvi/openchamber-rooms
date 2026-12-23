@@ -277,7 +277,7 @@ class Store:
         rooms = self._rooms(actor, room_id)
         if rooms:
             return rooms[0]
-        if self.db.execute("SELECT 1 FROM rooms WHERE id=?", (room_id,)).fetchone():
+        if not self.db.execute("SELECT 1 FROM installation WHERE owner=?", (actor,)).fetchone():
             raise RoomsError("FORBIDDEN", "not a room member")
         raise RoomsError("NOT_FOUND", "room not found")
 
@@ -318,7 +318,7 @@ class Store:
     def change_project(self, room_id: str, actor: str, revision: int, project: str,
                        session: str | None = None, title: str = "") -> dict:
         with self.lock, self.db:
-            room = self._check_revision(room_id, actor, revision)
+            room = self.check_revision(room_id, actor, revision)
             if room["state"] != "active":
                 raise RoomsError("INVALID", "room is closed")
             targets = {item["projectId"]: item for item in room["projects"]}
@@ -349,7 +349,7 @@ class Store:
             self._audit(actor, action, f"{room_id}:{project}")
             return self.room(room_id, actor)
 
-    def _check_revision(self, room_id: str, actor: str, revision: int) -> dict:
+    def check_revision(self, room_id: str, actor: str, revision: int) -> dict:
         room = self.require_owner(room_id, actor)
         if type(revision) is not int or room["revision"] != revision:
             raise RoomsError("STALE_VERSION", "Room changed. Refresh and try again.")
@@ -357,14 +357,14 @@ class Store:
 
     def rename_room(self, room_id: str, actor: str, revision: int, name: str) -> dict:
         with self.lock, self.db:
-            self._check_revision(room_id, actor, revision)
+            self.check_revision(room_id, actor, revision)
             self.db.execute("UPDATE rooms SET name=?, revision=revision+1 WHERE id=?", (name, room_id))
             self._audit(actor, "room.update", room_id)
             return self.room(room_id, actor)
 
     def delete_room(self, room_id: str, actor: str, revision: int) -> dict:
         with self.lock, self.db:
-            self._check_revision(room_id, actor, revision)
+            self.check_revision(room_id, actor, revision)
             if self.db.execute("SELECT 1 FROM submissions WHERE room_id=? AND state=?",
                                (room_id, DISPATCHING)).fetchone():
                 raise RoomsError("BUSY", "A message is being sent. Try again shortly.")

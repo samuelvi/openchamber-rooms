@@ -45,6 +45,6 @@ def check_owner(db: sqlite3.Connection, version: int, owner: Identity) -> None:
         row = db.execute("SELECT owner,uid FROM installation").fetchone()
         if row and tuple(row) != (owner.username, owner.uid):
             raise RoomsError("INVALID", "owner changed; transfer ownership explicitly before starting")
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").fetchone():
-        if db.execute("SELECT 1 FROM rooms WHERE owner<>? LIMIT 1", (owner.username,)).fetchone():
-            raise RoomsError("INVALID", "room owner differs from configuration")
+    if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").fetchone()
+            and db.execute("SELECT 1 FROM rooms WHERE owner<>? LIMIT 1", (owner.username,)).fetchone()):
+        raise RoomsError("INVALID", "room owner differs from configuration")

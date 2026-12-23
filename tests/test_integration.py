@@ -333,6 +333,9 @@ class ConsistencyTests(RoomsTestCase):
     @unittest.skipUnless(shutil.which("node") and hasattr(socket, "SO_PEERCRED"),
                          "requires Node and Linux")
     def test_real_node_bridge_to_python_socket(self):
+        from dataclasses import replace
+
+        self.server.access.config = replace(self.server.config, members=(pwd.getpwuid(os.getuid()).pw_name,))
         path = self.server.config.socket_path
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(str(path))

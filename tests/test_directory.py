@@ -43,9 +43,10 @@ class DirectoryTests(unittest.TestCase):
             self.assertTrue(any("group" in p for p in check_config(config)))
 
     def test_invalid_access_settings(self):
-        for values in ({"member_groups": "staff"}, {"members": [""]}, {"owner": None},
-                       *({"access_requests": v} for v in [True, {"enabled": 1}, {"expiration_days": 0},
-                                                          {"expiration_days": True}, {"expire": 3}])):
+        cases: list[dict] = [{"member_groups": "staff"}, {"members": [""]}, {"owner": None}]
+        cases.extend({"access_requests": v} for v in [True, {"enabled": 1}, {"expiration_days": 0},
+                                                       {"expiration_days": True}, {"expire": 3}])
+        for values in cases:
             self.path.write_text(json.dumps(self.raw | values))
             with self.subTest(values=values), self.assertRaises(ValueError):
                 load_config(self.path)

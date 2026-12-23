@@ -2,10 +2,10 @@ import hashlib
 from pathlib import Path
 
 from . import identity, transport
+from .access import Access, required
 from .config import Config, check_agents
 from .errors import RoomsError
 from .files import ProjectFiles
-from .limits import valid_field
 from .opencode import OpenCode, conversation
 from .specs import Specs
 from .storage import ACCEPTED, CANCELLED, UNCERTAIN, Store
@@ -28,13 +28,6 @@ def session_title(session: dict) -> str:
         if title and title.isprintable():
             return title
     return session["id"][:MAX_ROOM_NAME]
-
-
-def required(data: dict, key: str) -> str:
-    value = data.get(key)
-    if not isinstance(value, str) or not valid_field(value):
-        raise RoomsError("INVALID", f"invalid or missing {key}")
-    return value
 
 
 def text_field(data: dict) -> str:
@@ -67,6 +60,7 @@ class RoomsServer:
         self.files = ProjectFiles(config.session_directories)
         self.owner = identity.Identity(identity.lookup(config.owner).pw_uid, config.owner)
         self.store = Store(config.database_path, bindings, self.owner)
+        self.access = Access(config, self.store, self.owner)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
 
     def serve(self):
@@ -110,11 +104,21 @@ class RoomsServer:
         if not isinstance(data, dict):
             raise RoomsError("INVALID", "input must be an object")
 
-        owner = actor == self.config.owner
+        owner = self.access.authorize(actor)
         if op == "me":
-            return {"username": actor, "role": "owner" if owner else "member"}
-        if not owner and actor not in self.config.members:
-            raise RoomsError("FORBIDDEN", "user is not configured")
+            return self.access.describe(actor, owner)
+        if op == "rooms.leave":
+            room_id = required(data, "roomId")
+            self.store.leave(room_id, actor)
+            return {"left": room_id}
+        if op.startswith("notifications."):
+            return self.access.activity(actor, op, data)
+        if op.startswith("users.") or op == "audit.list":
+            if not owner:
+                raise RoomsError("FORBIDDEN", "configured owner required")
+            if op == "audit.list":
+                return self.access.activity(actor, op, data)
+            return self.access.users(op, data)
         if op == "rooms.list":
             return self.store.list_rooms(actor)
         if op == "rooms.get":
@@ -125,6 +129,7 @@ class RoomsServer:
             project = required(data, "projectId")
             self._authorize_project(actor, project)
             result = self.files.request(op, project, data.get("path", ""))
+            self.access.authorize(actor)
             self._authorize_project(actor, project)
             return result
         if op == "sessions.list" or op.startswith("rooms."):
@@ -151,6 +156,7 @@ class RoomsServer:
             session = agent.session(room["sessionId"])
             if not self._eligible(project, session):
                 raise RoomsError("FORBIDDEN", "session is outside this project")
+            self.access.authorize(actor)
             self.store.require_active(room["id"], actor, project, room["sessionId"])
         if op.startswith("chat."):
             return self._chat(agent, op, room, actor, data)
@@ -217,10 +223,7 @@ class RoomsServer:
         if op == "rooms.delete":
             return self.store.delete_room(room_id, owner, data.get("revision", 0))
         if op == "rooms.invite":
-            username = required(data, "username")
-            if username not in self.config.members:
-                raise RoomsError("FORBIDDEN", "user is not configured")
-            return self.store.add_member(room_id, owner, username)
+            return self.access.invite(data)
         if op == "rooms.revoke":
             return self.store.revoke(room_id, owner, required(data, "username"))
         if op == "rooms.close":
@@ -234,6 +237,7 @@ class RoomsServer:
         if op == "chat.history":
             messages = conversation(agent.messages(session_id))
             # Membership may have changed while waiting for OpenCode.
+            self.access.authorize(actor)
             room, submissions = self.store.room_and_submissions(room_id, actor, session_id)
             return {"room": room, "messages": messages, "submissions": submissions}
 
@@ -270,6 +274,7 @@ class RoomsServer:
         if op in {"forms.list", "requests.list"}:
             fetch = agent.forms if op == "forms.list" else agent.permissions
             items = fetch(session_id)
+            self.access.authorize(actor)
             self.store.require_active(room["id"], actor, room["projectId"], session_id)
             return items
         if op == "forms.reply":
@@ -292,6 +297,7 @@ class RoomsServer:
         if op in {"specs.list", "specs.read"}:
             result = (self.specs.list(project) if op == "specs.list"
                       else self.specs.read(project, required(data, "path")))
+            self.access.authorize(actor)
             self.store.require_active(room_id, actor, project, room["sessionId"])
             return result
         path = required(data, "path")
