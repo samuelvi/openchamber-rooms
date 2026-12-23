@@ -33,7 +33,7 @@ async function waitFor(condition, label) {
 function service({op, input}) {
   const room = rooms.find(r => r.id === input.roomId);
   switch (op) {
-    case "me": return {username: "room1", role: "owner", version: "0.5.0",
+    case "me": return {username: "room1", role: "owner", version: "0.5.0", pendingRequests: 0,
       capabilities: {manage: true, collaboration: true, accessRequests: true}};
     case "projects.list": return [{id: "main"}, {id: "other"}];
     case "rooms.list": return rooms;

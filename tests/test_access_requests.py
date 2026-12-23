@@ -31,6 +31,9 @@ class RequestTests(RoomsTestCase):
         self.assertEqual(self.call("user1", "rooms.list"), [])
         self.assertEqual(self.call("user1", "projects.list"), [])
         self.assertEqual(self.call("user2", "accessRequests.list"), [])
+        self.assertEqual(self.call("user2", "me")["pendingRequests"], 0)
+        self.assertEqual(self.call("user1", "me")["pendingRequests"], 1)
+        self.assertEqual(self.call("room1", "me")["pendingRequests"], 1)
         mine, = self.call("user1", "accessRequests.list")
         self.assertFalse({"room_id", "revision", "name", "projects"} & mine.keys())
         pending, = self.call("room1", "accessRequests.list")
@@ -42,6 +45,7 @@ class RequestTests(RoomsTestCase):
             with self.subTest(op=op), self.assertRaises(RoomsError):
                 self.call("user2", op, id=request["id"], **self.args)
         self.call("room1", "accessRequests.approve", id=request["id"], **self.args)
+        self.assertEqual(self.call("room1", "me")["pendingRequests"], 0)
         self.assertEqual(self.call("user1", "projects.list")[0]["id"], "main")
         self.call("room1", "rooms.revoke", username="user1", **self.args)
         self.assertEqual(self.call("user1", "accessRequests.list")[0]["state"], "approved")

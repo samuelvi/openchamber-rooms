@@ -1,11 +1,16 @@
 """Authorization of Unix peers and administration of installation-wide access."""
 
+import time
+
 from . import VERSION, identity
 from .config import Config
 from .errors import RoomsError
 from .identity import Identity
 from .limits import valid_field
 from .storage import Store
+
+MAX_INVITEES = 50
+RECONCILE_SECONDS = 30
 
 
 def required(data: dict, key: str) -> str:
@@ -36,6 +41,7 @@ class Access:
             """).fetchall()
             for row in rows:
                 self._refresh(row[0])
+            self.next_check = time.monotonic() + RECONCILE_SECONDS
 
     def _refresh(self, name: str) -> int | None:
         uid = identity.member_uid(self.config, name)
@@ -68,24 +74,34 @@ class Access:
         return True
 
     def describe(self, actor: str, owner: bool) -> dict:
+        # A visible panel refreshes this badge regularly. Avoid fetching histories and
+        # looking up every account on every refresh.
+        with self.store.lock:
+            if owner and time.monotonic() >= self.next_check:
+                self.reconcile()
+            query = "SELECT COUNT(*) FROM access_requests WHERE state='pending' AND expires_at>?"
+            params = (time.time(),) if owner else (time.time(), actor)
+            pending = self.db.execute(query if owner else query + " AND username=?", params).fetchone()[0]
         return {"username": actor, "role": "owner" if owner else "member", "version": VERSION,
+                "pendingRequests": pending,
                 "capabilities": {"manage": owner, "accessRequests": self.config.requests_enabled,
                                  "collaboration": bool(self.config.agents)}}
 
     def invite(self, data: dict) -> dict:
         room_id = required(data, "roomId")
         names = data.get("usernames", [data.get("username")])
-        if not isinstance(names, list) or not 1 <= len(names) <= 50 or not all(
+        if not isinstance(names, list) or not 1 <= len(names) <= MAX_INVITEES or not all(
                 isinstance(n, str) and valid_field(n) for n in names):
-            raise RoomsError("INVALID", "choose 1–50 usernames")
+            raise RoomsError("INVALID", f"choose 1–{MAX_INVITEES} usernames")
+        unique = dict.fromkeys(names)
         owner = self.owner.username
         with self.store.lock:
-            for name in set(names):
+            for name in unique:
                 self.member(name)
             if "revision" in data:
                 self.store.check_revision(room_id, owner, data["revision"])
             with self.db:
-                for name in dict.fromkeys(names):
+                for name in unique:
                     self.store.grant(room_id, owner, name, "room.invite")
                     self.store.resolve_pending("invalidated", room=room_id, username=name, actor=owner)
             return self.store.room(room_id, owner)

@@ -16,6 +16,7 @@ type Role = "owner" | "member";
 type Member = { username: string; role: Role };
 export type Identity = Member & {
   version: string;
+  pendingRequests: number;
   capabilities: { manage: boolean; accessRequests: boolean; collaboration: boolean };
 };
 export type Account = { username: string; suspended: boolean };

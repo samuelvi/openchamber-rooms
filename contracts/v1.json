@@ -4,7 +4,7 @@
   "required": ["v", "requestId", "op"],
   "maxBytes": 2097152,
   "operations": {
-    "me": "Unix peer username, role, server version and capabilities (manage, collaboration, accessRequests)",
+    "me": "Unix peer username, role, server version, pendingRequests count and capabilities (manage, collaboration, accessRequests)",
     "users.list": "owner: eligible or suspended usernames and suspension status; refresh group eligibility",
     "users.get": "owner: username, current room IDs and effective project IDs",
     "users.suspend": "owner: suspend username and withdraw grants, pending requests and leases",

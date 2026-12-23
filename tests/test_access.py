@@ -71,3 +71,11 @@ class AccessTests(RoomsTestCase):
         self.assertEqual(self.call("user1", "notifications.list"), [notice])
         self.call("user1", "notifications.read", id=notice["id"])
         self.assertTrue(self.call("user1", "notifications.list")[0]["seen"])
+
+    def test_owner_refresh_retires_access_even_if_member_cannot_connect(self):
+        self.share_room("user1")
+        access = self.server.access
+        with patch("rooms.access.identity.member_uid", return_value=None), \
+                patch("rooms.access.time.monotonic", return_value=access.next_check):
+            self.call("room1", "me")
+        self.assertEqual(self.call("user1", "rooms.list"), [])

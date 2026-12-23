@@ -1,6 +1,6 @@
 import { applyHostReady } from "@openchamber/sdk/ui";
 import { bindAccess, resetAccess, showCount, updateAccess } from "./access";
-import { call, element, hasErrorCode, host, showError, utf8, type History, type Room, type Submission } from "./api";
+import { call, element, hasErrorCode, host, showError, utf8, type History, type Identity, type Room, type Submission } from "./api";
 import { closeEditor, confirmDiscard, dirty, openSpec } from "./editor";
 import { renderRequests } from "./requests";
 import { bindRooms, localize, renderRooms, setIdentity, t } from "./rooms";
@@ -18,8 +18,7 @@ const messageList = element("messages");
 const requestPanel = element("requests");
 const specList = element("specs");
 let selected: Room | undefined;
-let username = "";
-let trackRequests = false;
+let account: Identity | undefined;
 let mounted = false;
 let refreshId = 0;
 let refreshing = false;
@@ -75,7 +74,7 @@ function renderRoomList(list: Room[], preferred?: string, sessionId?: string) {
 function renderHistory({ room, messages, submissions }: History) {
   const last = pending.get(room.sessionId);
   const submission = submissions.find(item =>
-    item.actor === username && (last ? item.nonce === last.nonce : item.state === "uncertain"));
+    item.actor === account?.username && (last ? item.nonce === last.nonce : item.state === "uncertain"));
   if (submission && !busy.has(room.sessionId)) {
     if (isFinal(submission.state)) {
       pending.delete(room.sessionId);
@@ -108,11 +107,15 @@ async function refresh(preferred: string | null = selected?.id ?? "", sessionId 
   const id = ++refreshId;
   refreshing = true;
   try {
-    const [list, applications] = await Promise.all([
-      call("rooms.list"), trackRequests ? call("accessRequests.list") : [],
-    ]);
+    const [list, me] = await Promise.all([call("rooms.list"), call("me")]);
     if (id !== refreshId) return;
-    showCount(applications.filter(item => item.state === "pending").length);
+    if (me.username !== account?.username || me.role !== account?.role || me.version !== account?.version ||
+        JSON.stringify(me.capabilities) !== JSON.stringify(account?.capabilities)) {
+      disconnect();
+      await initialize();
+      return;
+    }
+    showCount(me.pendingRequests);
     element("error").textContent = "";
     const room = renderRoomList(list, preferred ?? undefined, sessionId);
     if (room?.state !== "active") return;
@@ -147,8 +150,7 @@ async function refresh(preferred: string | null = selected?.id ?? "", sessionId 
     if (hasErrorCode(error, "FORBIDDEN", "NOT_FOUND")) {
       renderRoomList([], "");
       if (hasErrorCode(error, "FORBIDDEN")) {
-        username = "";
-        resetAccess();
+        disconnect();
         element("identity").textContent = t("Access denied · Retry with Refresh", "Acceso denegado · Pulsa Actualizar");
       }
     }
@@ -206,7 +208,13 @@ async function submit(op: "chat.send" | "chat.confirm") {
   }
 }
 
-element("refresh").onclick = () => void (username ? refresh() : initialize());
+function disconnect() {
+  account = undefined;
+  resetAccess();
+  renderRoomList([], "");
+}
+
+element("refresh").onclick = () => void (account ? refresh() : initialize());
 send.onclick = () => void submit("chat.send");
 check.onclick = () => void submit("chat.confirm");
 
@@ -220,8 +228,7 @@ async function initialize() {
     const projects = await call("projects.list");
     setIdentity(identity, projects);
     bindAccess(identity, refresh, canSwitch);
-    trackRequests = identity.capabilities.accessRequests;
-    username = identity.username;
+    account = identity;
     await refresh(null);
   } catch (error) {
     element("identity").textContent = t("Unavailable · Retry with Refresh", "Sin conexión · Pulsa Actualizar");
@@ -238,5 +245,5 @@ host.onReady(context => {
 });
 
 setInterval(() => {
-  if (username && !document.hidden && !refreshing && !document.querySelector("dialog[open]")) void refresh();
+  if (account && !document.hidden && !refreshing && !document.querySelector("dialog[open]")) void refresh();
 }, REFRESH_INTERVAL_MS);
