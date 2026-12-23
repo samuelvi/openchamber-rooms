@@ -97,7 +97,7 @@ class RoomsServer:
         if project not in self._assigned(actor):
             raise RoomsError("FORBIDDEN", "no active room for this project")
 
-    def dispatch(self, actor: str, request: dict):
+    def dispatch(self, peer: identity.Identity, request: dict):
         if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != PROTOCOL_VERSION:
             raise RoomsError("INVALID", f"expected a v{PROTOCOL_VERSION} request")
         required(request, "requestId")
@@ -106,11 +106,12 @@ class RoomsServer:
         if not isinstance(data, dict):
             raise RoomsError("INVALID", "input must be an object")
 
-        owner = self.access.authorize(actor)
+        if op.startswith(("accessRequests.", "accessCodes.")):
+            return self.requests.dispatch(peer, op, data)
+        actor = peer.username
+        owner = self.access.authorize(peer)
         if op == "me":
             return self.access.describe(actor, owner)
-        if op.startswith(("accessRequests.", "accessCodes.")):
-            return self.requests.dispatch(actor, op, data)
         if op == "rooms.leave":
             room_id = required(data, "roomId")
             self.store.leave(room_id, actor)
@@ -133,7 +134,7 @@ class RoomsServer:
             project = required(data, "projectId")
             self._authorize_project(actor, project)
             result = self.files.request(op, project, data.get("path", ""))
-            self.access.authorize(actor)
+            self.access.authorize(peer)
             self._authorize_project(actor, project)
             return result
         if op == "sessions.list" or op.startswith("rooms."):
@@ -147,7 +148,7 @@ class RoomsServer:
         if len(room["projects"]) > 1 and project_id is None:
             raise RoomsError("INVALID", "choose a project in this room")
         if op.startswith("specs."):
-            return self._spec(op, room, actor, data)
+            return self._spec(op, room, peer, data)
         if op.startswith("requests.") and not owner:
             if op == "requests.list":
                 return []
@@ -160,11 +161,11 @@ class RoomsServer:
             session = agent.session(room["sessionId"])
             if not self._eligible(project, session):
                 raise RoomsError("FORBIDDEN", "session is outside this project")
-            self.access.authorize(actor)
+            self.access.authorize(peer)
             self.store.require_active(room["id"], actor, project, room["sessionId"])
         if op.startswith("chat."):
-            return self._chat(agent, op, room, actor, data)
-        return self._agent_request(agent, op, room, actor, data)
+            return self._chat(agent, op, room, peer, data)
+        return self._agent_request(agent, op, room, peer, data)
 
     def _eligible(self, project: str, session: dict) -> bool:
         location = session.get("location") or {}
@@ -236,12 +237,13 @@ class RoomsServer:
             return self.store.reopen_room(room_id, owner)
         raise RoomsError("INVALID", "unknown room operation")
 
-    def _chat(self, agent: OpenCode, op: str, room: dict, actor: str, data: dict):
+    def _chat(self, agent: OpenCode, op: str, room: dict, peer: identity.Identity, data: dict):
+        actor = peer.username
         room_id, session_id = room["id"], room["sessionId"]
         if op == "chat.history":
             messages = conversation(agent.messages(session_id))
             # Membership may have changed while waiting for OpenCode.
-            self.access.authorize(actor)
+            self.access.authorize(peer)
             room, submissions = self.store.room_and_submissions(room_id, actor, session_id)
             return {"room": room, "messages": messages, "submissions": submissions}
 
@@ -256,12 +258,15 @@ class RoomsServer:
                 return submission
             if not agent.reconcile(session_id, submission["message_id"]):
                 raise RoomsError("INVALID", "delivery remains uncertain; no automatic resend")
+            self.access.authorize(peer)
             return self.store.transition(room_id, actor, nonce, ACCEPTED, session_id)
         if op == "chat.send":
-            return self._send(agent, room_id, session_id, actor, nonce, text_field(data))
+            return self._send(agent, room_id, session_id, peer, nonce, text_field(data))
         raise RoomsError("INVALID", "unknown chat operation")
 
-    def _send(self, agent: OpenCode, room_id: str, session_id: str, actor: str, nonce: str, text: str) -> dict:
+    def _send(self, agent: OpenCode, room_id: str, session_id: str, peer: identity.Identity,
+              nonce: str, text: str) -> dict:
+        actor = peer.username
         submission, claimed = self.store.claim_submission(room_id, actor, nonce, text, session_id)
         if not claimed:
             return submission
@@ -271,14 +276,16 @@ class RoomsServer:
             self.store.finish_dispatch(room_id, nonce, UNCERTAIN)
             raise
         self.store.finish_dispatch(room_id, nonce, ACCEPTED)
+        self.access.authorize(peer)
         return self.store.submission_by_nonce(room_id, actor, nonce, session_id)
 
-    def _agent_request(self, agent: OpenCode, op: str, room: dict, actor: str, data: dict):
+    def _agent_request(self, agent: OpenCode, op: str, room: dict, peer: identity.Identity, data: dict):
+        actor = peer.username
         session_id = room["sessionId"]
         if op in {"forms.list", "requests.list"}:
             fetch = agent.forms if op == "forms.list" else agent.permissions
             items = fetch(session_id)
-            self.access.authorize(actor)
+            self.access.authorize(peer)
             self.store.require_active(room["id"], actor, room["projectId"], session_id)
             return items
         if op == "forms.reply":
@@ -294,14 +301,15 @@ class RoomsServer:
             return {"resolved": True, "actor": actor}
         raise RoomsError("INVALID", "unknown operation")
 
-    def _spec(self, op: str, room: dict, actor: str, data: dict):
+    def _spec(self, op: str, room: dict, peer: identity.Identity, data: dict):
+        actor = peer.username
         project, room_id = room["projectId"], room["id"]
         if project != required(data, "projectId"):
             raise RoomsError("FORBIDDEN", "project is not part of this room")
         if op in {"specs.list", "specs.read"}:
             result = (self.specs.list(project) if op == "specs.list"
                       else self.specs.read(project, required(data, "path")))
-            self.access.authorize(actor)
+            self.access.authorize(peer)
             self.store.require_active(room_id, actor, project, room["sessionId"])
             return result
         path = required(data, "path")

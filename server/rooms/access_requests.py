@@ -7,6 +7,7 @@ import uuid
 
 from .access import Access, required
 from .errors import RoomsError
+from .identity import Identity
 
 LINK_PREFIX = "rooms:request#"
 ATTEMPTS_PER_MINUTE = 10
@@ -25,21 +26,22 @@ class AccessRequests:
         self.db = access.db
         self.ttl = access.config.expiration_days * DAY
 
-    def dispatch(self, actor: str, op: str, data: dict):
-        owner = actor == self.access.owner.username
-        if not owner and op not in {"accessRequests.create", "accessRequests.list", "accessRequests.cancel"}:
-            raise RoomsError("FORBIDDEN", "configured owner required")
+    def dispatch(self, peer: Identity, op: str, data: dict):
+        actor = peer.username
         with self.store.lock:
+            owner = self.access.authorize(peer)
+            if not owner and op not in {"accessRequests.create", "accessRequests.list", "accessRequests.cancel"}:
+                raise RoomsError("FORBIDDEN", "configured owner required")
             with self.db:
                 self.store.resolve_pending("expired", expired=True)
             if op == "accessRequests.list":
-                return self._list(actor, owner)
+                return self._list(peer, owner)
             if not self.access.config.requests_enabled:
                 raise RoomsError("FORBIDDEN", "access requests are disabled")
             if op in {"accessCodes.create", "accessCodes.revoke"}:
                 return self._code(actor, op, data)
             if op == "accessRequests.create" and not owner:
-                return self._create(actor, data)
+                return self._create(peer, data)
             if op == "accessRequests.cancel" and not owner:
                 return self._decide(actor, data, "cancelled")
             if op in {"accessRequests.approve", "accessRequests.reject"}:
@@ -71,8 +73,8 @@ class AccessRequests:
             else:
                 self.db.execute("UPDATE access_attempts SET attempts=attempts+1 WHERE username=?", (actor,))
 
-    def _create(self, actor: str, data: dict) -> dict:
-        uid = self.access.member(actor)
+    def _create(self, peer: Identity, data: dict) -> dict:
+        actor = peer.username
         self._limit(actor)
         code = required(data, "code").strip().removeprefix(LINK_PREFIX)
         reason = data.get("reason", "")
@@ -96,12 +98,12 @@ class AccessRequests:
         key = uuid.uuid4().hex
         with self.db:
             self.db.execute("INSERT INTO access_requests VALUES(?,?,?,?,?,?,'pending',?,?,NULL)",
-                            (key, room_id, actor, uid, reason.strip(), room["revision"], now, now + self.ttl))
+                            (key, room_id, actor, peer.uid, reason.strip(), room["revision"], now, now + self.ttl))
             self.store._audit(actor, "access.pending", key)
             self.store.notify(self.access.owner.username, "access.pending", key)
         return {"id": key, "state": "pending"}
 
-    def _list(self, actor: str, owner: bool) -> list[dict]:
+    def _list(self, peer: Identity, owner: bool) -> list[dict]:
         fields = "id,username,reason,state,created_at,expires_at,resolved_at"
         if owner:
             self.access.reconcile()
@@ -110,7 +112,7 @@ class AccessRequests:
         else:
             rows = self.db.execute(f"SELECT {fields} FROM access_requests WHERE username=? AND uid=? "
                                    "ORDER BY state='pending' DESC,created_at DESC LIMIT 100",
-                                   (actor, self.access.member(actor)))
+                                   (peer.username, peer.uid))
         return [dict(row) for row in rows]
 
     def _decide(self, actor: str, data: dict, state: str) -> dict:

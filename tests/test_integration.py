@@ -249,7 +249,7 @@ class ConsistencyTests(RoomsTestCase):
         invalid_inputs: list[object] = [None, [], False, {"roomId": room["id"], "text": {}, "nonce": "x"}]
         for invalid in invalid_inputs:
             with self.assertRaises(RoomsError) as error:
-                self.server.dispatch("room1", {"v": 1, "requestId": "x", "op": "chat.send", "input": invalid})
+                self.server.dispatch(self.server.owner, {"v": 1, "requestId": "x", "op": "chat.send", "input": invalid})
             self.assertEqual(error.exception.code, "INVALID")
         self.assertFalse(self.upstream.prompts)
 

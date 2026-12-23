@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
 from rooms.config import Agent, Config
 from rooms.errors import RoomsError
-from rooms.identity import lookup
+from rooms.identity import Identity, lookup
 from rooms.server import RoomsServer
 
 
@@ -76,7 +76,8 @@ class RoomsTestCase(unittest.TestCase):
         self.server.store.process_lock.close()
 
     def call(self, actor, op, **input):
-        return self.server.dispatch(actor, {"v": 1, "requestId": "r", "op": op, "input": input})
+        peer = Identity(self.accounts[actor].pw_uid, actor)
+        return self.server.dispatch(peer, {"v": 1, "requestId": "r", "op": op, "input": input})
 
     def share_room(self, *members: str) -> dict:
         room = self.call("room1", "rooms.share", projectId="main", sessionId="ses_a")

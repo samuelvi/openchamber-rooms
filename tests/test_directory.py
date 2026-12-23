@@ -32,6 +32,8 @@ class DirectoryTests(unittest.TestCase):
         self.enterContext(patch("rooms.identity.os.getgrouplist", side_effect=lambda n, gid:
                                 [gid, 30] if n == "secondary" else [gid]))
         self.assertEqual(candidates(self.config), {"primary", "secondary", "guest"})
+        del groups["engineering"]
+        self.assertEqual(candidates(self.config), {"secondary", "guest"})
         self.assertIsNone(member_uid(self.config, "missing"))
         self.assertEqual(self.config.expiration_days, 3)
 

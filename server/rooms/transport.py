@@ -7,7 +7,7 @@ import socket
 import threading
 
 from .errors import RoomsError, error_payload
-from .identity import peer_identity
+from .identity import Identity, peer_identity
 from .limits import MAX_FRAME, MIB
 
 MAX_CONNECTIONS = 32
@@ -20,7 +20,7 @@ def encode(payload: dict) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
-def reply(line: bytes, actor: str, dispatch) -> bytes:
+def reply(line: bytes, peer: Identity, dispatch) -> bytes:
     try:
         if len(line) > MAX_FRAME or not line.endswith(b"\n"):
             raise RoomsError("INVALID", "invalid or oversized request frame")
@@ -28,7 +28,7 @@ def reply(line: bytes, actor: str, dispatch) -> bytes:
             request = json.loads(line.decode("utf-8"))
         except (ValueError, RecursionError):
             raise RoomsError("INVALID", "invalid JSON") from None
-        result = dispatch(actor, request)
+        result = dispatch(peer, request)
         frame = encode({"ok": True, "data": result})
         if len(frame) > MAX_FRAME:
             raise RoomsError("INVALID", f"response exceeds {MAX_FRAME // MIB} MiB")
@@ -46,8 +46,7 @@ def handle_connection(connection: socket.socket, dispatch) -> None:
         try:
             with connection.makefile("rwb") as stream:
                 while line := stream.readline(MAX_FRAME + 1):
-                    actor = peer_identity(connection).username
-                    stream.write(reply(line, actor, dispatch))
+                    stream.write(reply(line, peer_identity(connection), dispatch))
                     stream.flush()
                     if len(line) > MAX_FRAME:
                         break

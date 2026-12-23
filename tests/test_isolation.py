@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 from rooms.config import check_agents, load_config
 from rooms.errors import RoomsError
+from rooms.identity import Identity
 from rooms.opencode import OpenCode
 from rooms.server import RoomsServer
 from rooms.storage import Store
@@ -18,7 +19,7 @@ from tests.test_rooms import FakeOpenCode, synthetic_accounts
 
 class IsolationTests(unittest.TestCase):
     def setUp(self):
-        synthetic_accounts(self, "owner", "user1", "user2")
+        self.accounts = synthetic_accounts(self, "owner", "user1", "user2")
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         projects = {}
         self.agents = {}
@@ -60,7 +61,8 @@ class IsolationTests(unittest.TestCase):
             self.call("owner", "rooms.invite", roomId=room["id"], username=user)
 
     def call(self, actor, op, **data):
-        return self.server.dispatch(actor, {"v": 1, "requestId": "test", "op": op, "input": data})
+        peer = Identity(self.accounts[actor].pw_uid, actor)
+        return self.server.dispatch(peer, {"v": 1, "requestId": "test", "op": op, "input": data})
 
     def test_only_the_rooms_agent_receives_prompts(self):
         self.start()

@@ -65,13 +65,17 @@ class Access:
                 raise RoomsError("FORBIDDEN", "account is not eligible or is suspended")
             return uid
 
-    def authorize(self, name: str) -> bool:
-        if name != self.owner.username:
-            self.member(name)
-            return False
-        if identity.lookup(name).pw_uid != self.owner.uid:
+    def authorize(self, peer: Identity) -> bool:
+        if peer.username == self.owner.username:
+            try:
+                if peer == self.owner and identity.lookup(peer.username).pw_uid == peer.uid:
+                    return True
+            except KeyError:
+                pass
             raise RoomsError("FORBIDDEN", "owner identity changed")
-        return True
+        if self.member(peer.username) != peer.uid:
+            raise RoomsError("FORBIDDEN", "member identity changed")
+        return False
 
     def describe(self, actor: str, owner: bool) -> dict:
         # A visible panel refreshes this badge regularly. Avoid fetching histories and

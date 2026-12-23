@@ -35,10 +35,15 @@ def member_uid(config: Config, name: str) -> int | None:
         if not config.member_groups or user.pw_uid < MIN_GROUP_UID or user.pw_uid == 65534:
             return None
         gids = os.getgrouplist(name, user.pw_gid)
-        if any(grp.getgrnam(group).gr_gid in gids for group in config.member_groups):
-            return user.pw_uid
     except KeyError:
         return None
+    for group in config.member_groups:
+        try:
+            if grp.getgrnam(group).gr_gid in gids:
+                return user.pw_uid
+        except KeyError:
+            # A removed group cannot invalidate an independent, still valid grant.
+            continue
     return None
 
 

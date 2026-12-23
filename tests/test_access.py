@@ -1,3 +1,5 @@
+import json
+import socket
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -6,10 +8,23 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 from rooms.errors import RoomsError
+from rooms.identity import Identity
 from tests.test_rooms import RoomsTestCase
 
 
 class AccessTests(RoomsTestCase):
+    def test_each_frame_checks_peer_uid_against_current_directory(self):
+        peers = [self.server.owner, Identity(9999, "room1"), Identity(9999, "user1")]
+        client, server = socket.socketpair()
+        with client, server, patch("rooms.transport.peer_identity", side_effect=peers):
+            client.sendall(b'{"v":1,"requestId":"x","op":"me"}\n' * len(peers))
+            client.shutdown(socket.SHUT_WR)
+            self.server._connection(server)
+            with client.makefile("rb") as stream:
+                self.assertEqual(json.loads(stream.readline())["data"]["role"], "owner")
+                for _ in range(2):
+                    self.assertEqual(json.loads(stream.readline())["error"]["code"], "FORBIDDEN")
+
     def test_owner_directory_and_atomic_multi_invite(self):
         room = self.share_room()
         args = {"roomId": room["id"], "revision": room["revision"]}
