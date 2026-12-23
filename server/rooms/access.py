@@ -1,6 +1,6 @@
 """Authorization of Unix peers and administration of installation-wide access."""
 
-from . import identity
+from . import VERSION, identity
 from .config import Config
 from .errors import RoomsError
 from .identity import Identity
@@ -68,7 +68,7 @@ class Access:
         return True
 
     def describe(self, actor: str, owner: bool) -> dict:
-        return {"username": actor, "role": "owner" if owner else "member", "version": "0.5.0",
+        return {"username": actor, "role": "owner" if owner else "member", "version": VERSION,
                 "capabilities": {"manage": owner, "accessRequests": self.config.requests_enabled,
                                  "collaboration": bool(self.config.agents)}}
 

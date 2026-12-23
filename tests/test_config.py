@@ -2,6 +2,7 @@ import json
 import os
 import pwd
 import sys
+import tomllib
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -9,12 +10,20 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
+from rooms import VERSION
 from rooms.config import Config, check_config, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExampleConfigTests(unittest.TestCase):
+    def test_server_and_plugin_versions_match(self):
+        manifest = json.loads((ROOT / "extension/package.json").read_text())
+        lock = json.loads((ROOT / "extension/package-lock.json").read_text())
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+        for package in (manifest, lock, lock["packages"][""], project):
+            self.assertEqual(package["version"], VERSION)
+
     def test_example_matches_the_extension_and_service(self):
         manifest = json.loads((ROOT / "extension/package.json").read_text())
         sockets = manifest["openchamber"]["contributes"]["service"]["permissions"]["sockets"]
