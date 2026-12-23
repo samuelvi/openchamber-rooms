@@ -60,7 +60,7 @@ class RoomsServer:
             self.agents = dict.fromkeys(config.projects, OpenCode(config.opencode_url, password))
         self.files = ProjectFiles(config.session_directories)
         self.owner = identity.Identity(identity.lookup(config.owner).pw_uid, config.owner)
-        self.store = Store(config.database_path, bindings, self.owner)
+        self.store = Store(config.database_path, self.owner, bindings)
         self.access = Access(config, self.store, self.owner)
         self.requests = AccessRequests(self.access)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)

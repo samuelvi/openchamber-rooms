@@ -102,7 +102,7 @@ class ConsistencyTests(RoomsTestCase):
     def test_second_database_owner_is_rejected(self):
         from rooms.storage import Store
         with self.assertRaises(RoomsError) as error:
-            Store(self.server.config.database_path)
+            Store(self.server.config.database_path, self.server.owner)
         self.assertEqual(error.exception.code, "BUSY")
 
     def test_project_must_belong_to_session_directory(self):

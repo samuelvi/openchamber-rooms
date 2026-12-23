@@ -10,7 +10,7 @@ from pathlib import Path
 from .errors import RoomsError
 from .identity import Identity
 from .limits import KIB, MAX_PROMPT_BYTES
-from .migration import ACCESS_SCHEMA, SCHEMA_VERSION, check_owner
+from .migration import SCHEMA_VERSION, check_owner, migrate_access
 
 RECENT_SUBMISSION_LIMIT = 25
 LEASE_TTL_SECONDS = 90
@@ -96,8 +96,7 @@ def locked(method):
 
 
 class Store:
-    def __init__(self, path: Path, bindings: dict[str, tuple[str, str, str]] | None = None,
-                 owner: Identity | None = None):
+    def __init__(self, path: Path, owner: Identity, bindings: dict[str, tuple[str, str, str]] | None = None):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         with ExitStack() as cleanup:
@@ -133,14 +132,13 @@ class Store:
             if bindings.get(row[0]) != tuple(row[1:]):
                 raise RoomsError("INVALID", "project binding changed or missing; use a fresh Rooms database")
 
-    def _initialize(self, bindings: dict[str, tuple[str, str, str]] | None, owner: Identity | None) -> None:
+    def _initialize(self, bindings: dict[str, tuple[str, str, str]] | None, owner: Identity) -> None:
         # Even enabling WAL in SCHEMA modifies the database on disk.
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise RoomsError("INVALID", "database requires a newer Rooms server")
         self._check_bindings(bindings)
-        if owner:
-            check_owner(self.db, version, owner)
+        check_owner(self.db, version, owner)
         self.db.executescript(SCHEMA)
         if version == 0:
             self.db.executescript("""
@@ -161,9 +159,7 @@ class Store:
                 COMMIT;
             """)
         if version < 3:
-            self.db.executescript(ACCESS_SCHEMA)
-        if owner:
-            self.db.execute("INSERT OR IGNORE INTO installation VALUES(1,?,?)", (owner.username, owner.uid))
+            migrate_access(self.db, owner)
         if bindings is not None:
             self.db.execute("DELETE FROM project_bindings")
             self.db.executemany("INSERT INTO project_bindings VALUES (?,?,?,?)",

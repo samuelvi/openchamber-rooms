@@ -248,7 +248,7 @@ class IsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(RoomsError, "binding"):
             RoomsServer(replace(self.config, agents={"A": b, "B": a}))
         legacy = self.path.with_name("legacy.db")
-        store = Store(legacy)
+        store = Store(legacy, self.server.owner)
         store.create_room("A", "A", "owner", "old", "old")
         store.db.close()
         store.process_lock.close()

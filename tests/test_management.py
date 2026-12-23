@@ -23,13 +23,13 @@ class ManagementTests(RoomsTestCase):
             db.close()
         original = path.read_bytes()
         try:
-            Store(path)
+            Store(path, self.server.owner)
         except RoomsError as first:
             self.assertEqual(first.code, "INVALID")
             self.assertEqual(path.read_bytes(), original)
             # Retry while the traceback still references the failed constructor.
             with self.assertRaises(RoomsError) as error:
-                Store(path)
+                Store(path, self.server.owner)
             self.assertEqual(error.exception.code, "INVALID")
             self.assertEqual(path.read_bytes(), original)
         else:
@@ -69,7 +69,7 @@ class ManagementTests(RoomsTestCase):
         db.commit()
         db.close()
         for _ in range(2):
-            store = Store(path)
+            store = Store(path, self.server.owner)
             try:
                 room = store.room("r", "room1")
                 self.assertEqual(room["name"], "main · ses_a")
@@ -79,6 +79,42 @@ class ManagementTests(RoomsTestCase):
             finally:
                 store.db.close()
                 store.process_lock.close()
+
+    def test_schema_two_migration_commits_the_owner_and_keeps_project_chats(self):
+        path = self.server.config.database_path.with_name("isolated.db")
+        db = sqlite3.connect(path)
+        db.executescript(SCHEMA)
+        db.executescript("""
+            ALTER TABLE rooms ADD COLUMN name TEXT NOT NULL DEFAULT '';
+            ALTER TABLE rooms ADD COLUMN session_title TEXT NOT NULL DEFAULT '';
+            ALTER TABLE rooms ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE submissions ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
+            INSERT INTO rooms VALUES ('r', 'a', 's', 'room1', 'active', 1, 'Team', 'First', 4);
+            INSERT INTO members VALUES ('r', 'room1', 'owner', 1, 1), ('r', 'user1', 'member', 1, 2);
+            INSERT INTO additional_projects VALUES ('r', 'b', 's2', 'Second');
+            INSERT INTO submissions VALUES ('r', 'n', 'user1', 'msg', 'text', 'accepted', 1, 1, 's2');
+            INSERT INTO project_bindings VALUES ('a','/a','/a/specs','/a.sock'), ('b','/b','/b/specs','/b.sock');
+            PRAGMA user_version=2;
+        """)
+        db.close()
+        bindings = {key: (f"/{key}", f"/{key}/specs", f"/{key}.sock") for key in ("a", "b")}
+        # Fail the parameter binding after schema creation, then retry with a valid identity.
+        with self.assertRaises(OverflowError):
+            Store(path, Identity(2**64, "room1"), bindings)
+        store = Store(path, self.server.owner, bindings)
+        try:
+            room, sends = store.room_and_submissions("r", "user1", "s2")
+            self.assertEqual((room["name"], room["revision"], room["sessionTitle"]), ("Team", 4, "Second"))
+            self.assertEqual([p["sessionId"] for p in room["projects"]], ["s", "s2"])
+            self.assertEqual(sends[0]["message_id"], "msg")
+            self.assertEqual(store.db.execute("PRAGMA user_version").fetchone()[0], 3)
+            with store.db:
+                store.db.execute("DELETE FROM installation")
+        finally:
+            store.db.close()
+            store.process_lock.close()
+        with self.assertRaisesRegex(RoomsError, "missing owner binding"):
+            Store(path, self.server.owner, bindings)
 
     def test_update_is_scoped_and_versioned(self):
         room = self.share_room("user1")
@@ -114,7 +150,7 @@ class ManagementTests(RoomsTestCase):
             PRAGMA user_version=1;
         """)
         db.close()
-        store = Store(path)
+        store = Store(path, self.server.owner)
         self.addCleanup(store.process_lock.close)
         self.addCleanup(store.db.close)
         store.change_project("r", "room1", 1, "other", "s2", "Second")

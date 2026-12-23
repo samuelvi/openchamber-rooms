@@ -36,14 +36,22 @@ CREATE TABLE access_attempts (
   username TEXT PRIMARY KEY, since REAL NOT NULL, attempts INTEGER NOT NULL
 );
 PRAGMA user_version=3;
-COMMIT;
 """
+
+
+def migrate_access(db: sqlite3.Connection, owner: Identity) -> None:
+    # Publish schema 3 and the owner binding in the same transaction.
+    with db:
+        db.executescript(ACCESS_SCHEMA)
+        db.execute("INSERT INTO installation VALUES(1,?,?)", (owner.username, owner.uid))
 
 
 def check_owner(db: sqlite3.Connection, version: int, owner: Identity) -> None:
     if version >= 3:
         row = db.execute("SELECT owner,uid FROM installation").fetchone()
-        if row and tuple(row) != (owner.username, owner.uid):
+        if row is None:
+            raise RoomsError("INVALID", "missing owner binding; restore the verified database backup")
+        if tuple(row) != (owner.username, owner.uid):
             raise RoomsError("INVALID", "owner changed; transfer ownership explicitly before starting")
     if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").fetchone()
             and db.execute("SELECT 1 FROM rooms WHERE owner<>? LIMIT 1", (owner.username,)).fetchone()):
