@@ -1,3 +1,4 @@
+import grp
 import json
 import os
 import platform
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 from .limits import MAX_FIELD_CHARS, valid_field
 
 DEFAULT_SPEC_SUFFIX = ".md"
+DEFAULT_EXPIRATION_DAYS = 7
 
 
 def is_loopback_proxy(url: str) -> bool:
@@ -39,6 +41,16 @@ class Config:
     session_directories: dict[str, Path] = field(default_factory=dict)
     agents: dict[str, Agent] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
+    member_groups: tuple[str, ...] = ()
+    requests_enabled: bool = False
+    expiration_days: int = DEFAULT_EXPIRATION_DAYS
+
+
+def _names(raw: dict, key: str) -> tuple[str, ...]:
+    values = raw.get(key, [])
+    if not isinstance(values, list) or not all(isinstance(v, str) and valid_field(v) for v in values):
+        raise ValueError(f"{key} must be a list of non-empty names")
+    return tuple(dict.fromkeys(values))
 
 
 def load_config(path: Path) -> Config:
@@ -55,9 +67,15 @@ def load_config(path: Path) -> Config:
     valid_structure = isinstance(raw, dict) and isinstance(projects := raw.get("projects", {}), dict)
     if not valid_structure:
         raise ValueError("configuration and projects must be objects")
-    members = raw.get("members", [])
-    if not isinstance(members, list) or not all(isinstance(item, str) for item in members):
-        raise ValueError("members must be a list of usernames")
+    if not isinstance(raw.get("owner"), str) or not valid_field(raw["owner"]):
+        raise ValueError("owner must be a username")
+    requests = raw.get("access_requests", {})
+    if not isinstance(requests, dict) or requests.keys() - {"enabled", "expiration_days"}:
+        raise ValueError("access_requests accepts enabled and expiration_days")
+    enabled = requests.get("enabled", False)
+    days = requests.get("expiration_days", DEFAULT_EXPIRATION_DAYS)
+    if type(enabled) is not bool or type(days) is not int or not 1 <= days <= 365:
+        raise ValueError("enabled must be boolean and expiration_days an integer from 1 to 365")
     agents = {}
     for key, entry in projects.items():
         if not isinstance(entry, dict) or not ({"opencode_socket", "opencode_password_file"} & entry.keys()):
@@ -99,8 +117,11 @@ def load_config(path: Path) -> Config:
         database_path=local(raw["database_path"]),
         opencode_url=url,
         opencode_password_file=password_file,
-        owner=str(raw["owner"]),
-        members=tuple(members),
+        owner=raw["owner"],
+        members=_names(raw, "members"),
+        member_groups=_names(raw, "member_groups"),
+        requests_enabled=enabled,
+        expiration_days=days,
         projects=roots,
         session_directories=directories,
         agents=agents,
@@ -124,7 +145,9 @@ def private_socket(path: Path) -> os.stat_result | None:
 
 def check_agents(config: Config) -> list[str]:
     if not config.agents:
-        return ["collaboration requires a dedicated OpenCode per project"] if config.members else []
+        if config.members or config.member_groups or config.requests_enabled:
+            return ["collaboration requires a dedicated OpenCode per project"]
+        return []
     if config.agents.keys() != config.projects.keys() or config.agents.keys() != config.session_directories.keys():
         return ["each project requires an agent and an exact directory"]
     problems = []
@@ -183,6 +206,11 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
         problems.append("socket and database must use different paths")
     if config.socket_path.is_symlink() or (config.socket_path.exists() and not config.socket_path.is_socket()):
         problems.append("socket path is occupied by a non-socket or symbolic link")
+    for group in config.member_groups:
+        try:
+            grp.getgrnam(group)
+        except KeyError:
+            problems.append(f"configured system group does not exist: {group}")
     owner_uid = None
     for name in (config.owner, *config.members):
         try:

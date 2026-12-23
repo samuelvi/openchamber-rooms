@@ -44,9 +44,9 @@ def handle_connection(connection: socket.socket, dispatch) -> None:
     with connection:
         connection.settimeout(CONNECTION_TIMEOUT_SECONDS)
         try:
-            actor = peer_identity(connection).username
             with connection.makefile("rwb") as stream:
                 while line := stream.readline(MAX_FRAME + 1):
+                    actor = peer_identity(connection).username
                     stream.write(reply(line, actor, dispatch))
                     stream.flush()
                     if len(line) > MAX_FRAME:
