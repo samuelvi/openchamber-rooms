@@ -14,7 +14,7 @@ const menu = element<HTMLDetailsElement>("manage");
 const create = element<HTMLButtonElement>("create");
 const tabs = ["chat", "members", "specs"];
 let spanish = false;
-let owner = false;
+let owner: boolean | undefined;
 let collaboration = false;
 let requestsEnabled = false;
 let current: Room | undefined;
@@ -130,7 +130,9 @@ function openTarget() {
 }
 
 export function setIdentity({ username, capabilities }: Identity, projects: { id: string; label?: string }[]) {
+  lastList = "";
   owner = capabilities.manage;
+  if (!owner) target = undefined;
   collaboration = capabilities.collaboration;
   requestsEnabled = capabilities.accessRequests;
   catalog = projects;
@@ -141,10 +143,23 @@ export function setIdentity({ username, capabilities }: Identity, projects: { id
   openTarget();
 }
 
+export function resetIdentity() {
+  owner = collaboration = requestsEnabled = false;
+  catalog = [];
+  target = original = undefined;
+  generation++;
+  dialog.close();
+  project.replaceChildren();
+  sessions.replaceChildren();
+  create.hidden = true;
+  element("candidates").replaceChildren();
+  element("invite-scope").textContent = "";
+}
+
 function renderMembers(room: Room) {
   element("members-tab").textContent = `${t("Members", "Participantes")} (${room.members.length})`;
   element("invite-form").hidden = !owner || !collaboration;
-  element("leave").hidden = owner;
+  element("leave").hidden = !!owner;
   element("codes").hidden = !owner || !requestsEnabled;
   element("invite-scope").textContent = room.projects.map(p => `${p.projectId} · ${p.sessionTitle}`).join(", ");
   const rows = room.members.map(user => {
@@ -170,7 +185,7 @@ function renderMembers(room: Room) {
 let lastList = "";
 export function renderRooms(list: Room[], room?: Room) {
   const changed = current?.id !== room?.id || current?.state !== room?.state || current?.sessionId !== room?.sessionId;
-  const signature = JSON.stringify([list, room?.id, room?.sessionId, spanish]);
+  const signature = JSON.stringify([list, room?.id, room?.sessionId, spanish, owner, collaboration, requestsEnabled, catalog]);
   if (signature === lastList) return;
   lastList = signature;
   current = room;
@@ -288,7 +303,9 @@ export function bindRooms(go: Navigate, confirm: () => Promise<boolean>) {
   for (const tab of tabs) element(`${tab}-tab`).onclick = () => {
     showTab(tab);
     if (tab === "members" && owner && collaboration) {
+      const roomId = current?.id;
       void call("users.list").then(users => {
+        if (!owner || current?.id !== roomId) return;
         element("candidates").replaceChildren(...users.filter(u => !u.suspended &&
           !current?.members.some(m => m.username === u.username)).map(u => new Option(u.username, u.username)));
       }).catch(showError);
@@ -324,7 +341,8 @@ export function bindRooms(go: Navigate, confirm: () => Promise<boolean>) {
     if (current && member.value.trim()) void manage("rooms.invite", current, member.value.trim());
   };
   host.onItem(item => {
-    if (dialog.open || !item || !("kind" in item) || item.kind !== "session" || item.action !== "share-session") return;
+    if (owner === false || dialog.open || !item || !("kind" in item) || item.kind !== "session" ||
+        item.action !== "share-session") return;
     target = item;
     openTarget();
   });

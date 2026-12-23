@@ -3,7 +3,7 @@ import { bindAccess, resetAccess, showCount, updateAccess } from "./access";
 import { call, element, hasErrorCode, host, showError, utf8, type History, type Identity, type Room, type Submission } from "./api";
 import { closeEditor, confirmDiscard, dirty, openSpec } from "./editor";
 import { renderRequests } from "./requests";
-import { bindRooms, localize, renderRooms, setIdentity, t } from "./rooms";
+import { bindRooms, localize, renderRooms, resetIdentity, setIdentity, t } from "./rooms";
 
 const REFRESH_INTERVAL_MS = 5_000;
 const SCROLL_THRESHOLD_PX = 32;
@@ -147,13 +147,12 @@ async function refresh(preferred: string | null = selected?.id ?? "", sessionId 
     if (!specs.value.length) specList.textContent = "No specs.";
   } catch (error) {
     if (id !== refreshId) return;
-    if (hasErrorCode(error, "FORBIDDEN", "NOT_FOUND")) {
-      renderRoomList([], "");
-      if (hasErrorCode(error, "FORBIDDEN")) {
-        disconnect();
-        element("identity").textContent = t("Access denied · Retry with Refresh", "Acceso denegado · Pulsa Actualizar");
-      }
+    if (hasErrorCode(error, "FORBIDDEN")) {
+      disconnect();
+      showUnavailable(error);
+      return;
     }
+    if (hasErrorCode(error, "NOT_FOUND")) renderRoomList([], "");
     showError(error);
   } finally {
     if (id === refreshId) refreshing = false;
@@ -210,8 +209,17 @@ async function submit(op: "chat.send" | "chat.confirm") {
 
 function disconnect() {
   account = undefined;
+  resetIdentity();
   resetAccess();
   renderRoomList([], "");
+  element("status").textContent = "";
+}
+
+function showUnavailable(error: unknown) {
+  element("identity").textContent = hasErrorCode(error, "FORBIDDEN") ?
+    t("Access denied · Retry with Refresh", "Acceso denegado · Pulsa Actualizar") :
+    t("Unavailable · Retry with Refresh", "Sin conexión · Pulsa Actualizar");
+  showError(error);
 }
 
 element("refresh").onclick = () => void (account ? refresh() : initialize());
@@ -231,8 +239,7 @@ async function initialize() {
     account = identity;
     await refresh(null);
   } catch (error) {
-    element("identity").textContent = t("Unavailable · Retry with Refresh", "Sin conexión · Pulsa Actualizar");
-    showError(error);
+    showUnavailable(error);
   }
 }
 

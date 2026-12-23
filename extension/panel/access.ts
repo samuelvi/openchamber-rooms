@@ -164,11 +164,10 @@ export function updateAccess(rooms: Room[], room?: Room) {
 }
 
 export function resetAccess() {
+  revision++;
   dialog.close();
   clearLink();
   element("access-actions").hidden = true;
-  element("create").hidden = true;
-  element("candidates").replaceChildren();
 }
 
 export function showCount(count: number) {
