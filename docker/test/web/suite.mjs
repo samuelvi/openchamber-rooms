@@ -321,6 +321,57 @@ async function run() {
   await nativeB.waitFor({ state: "hidden" });
   await sidebar.close();
   console.log("12: additional project, independent chat, immediate revocation and retained access in another room");
+  await checkAccess(panel, a, readFile);
+}
+
+async function checkAccess(panel, project, readFile) {
+  const applicant = await login(3104);
+  const outsider = await login(3105);
+  for (const context of [applicant, outsider]) {
+    const { guests } = await (await context.request.get("/api/guests")).json();
+    assert.equal(guests.find(g => g.id === "rooms" && g.enabled).version, "0.5.0");
+    assert.deepEqual(await sharedProjects(context), []);
+    assert.equal((await readFile(context, project)).status(), 403);
+  }
+  const response = await outsider.request.post("/api/guests/rooms/service/request", {
+    data: { method: "POST", path: "/rooms", body: JSON.stringify({ v: 1, requestId: "deny", op: "me" }) },
+  });
+  assert.equal(JSON.parse((await response.json()).body).error.code, "FORBIDDEN");
+  console.log("13: same plugin in five instances, no grants through socket access alone");
+  const view = await openRooms(await applicant.newPage(), "user3");
+  assert.ok(await view.locator("#users").isHidden());
+  await panel.locator("#members-tab").click();
+  await panel.locator("#generate").click();
+  await panel.locator("#code-output").waitFor();
+  const code = await panel.locator("#code-output").inputValue();
+  await view.locator("#access-requests").click();
+  await view.locator("#access-code").fill(code);
+  await view.locator("#reason").fill("Project review");
+  await view.locator("#submit-request").click();
+  await view.locator("#access-content").filter({ hasText: "pending" }).waitFor();
+  assert.deepEqual(await sharedProjects(applicant), []);
+  await view.locator("#access-close").click();
+  await panel.locator("#refresh").click();
+  await panel.locator("#access-requests").filter({ hasText: "(1)" }).click();
+  const pending = panel.locator("#access-content article").filter({ hasText: "Project review" });
+  await pending.filter({ hasText: "user3" }).getByText("Approve", { exact: true }).click();
+  await pending.filter({ hasText: "approved" }).waitFor();
+  await panel.locator("#access-close").click();
+  await view.locator("#refresh").click();
+  await view.locator("#rooms button").click();
+  await view.locator("#messages").filter({ hasText: "Native marker" }).waitFor();
+  assert.equal((await readFile(applicant, project)).status(), 200);
+  console.log("14: explicit account requests access, owner approves and existing shared chat is visible");
+  await panel.locator("#users").click();
+  const user = panel.locator("#access-content article").filter({ hasText: "user3" });
+  await user.getByText("Suspend", { exact: true }).click();
+  await user.getByText("Confirm removal from all rooms").click();
+  await user.getByText("Reactivate").waitFor();
+  assert.equal((await readFile(applicant, project)).status(), 403);
+  await user.getByText("Reactivate").click();
+  await user.getByText("Suspend", { exact: true }).waitFor();
+  assert.deepEqual(await sharedProjects(applicant), []);
+  console.log("15: suspension withdraws project access; reactivation grants nothing");
 }
 
 try {

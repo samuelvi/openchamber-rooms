@@ -1,4 +1,4 @@
-"""Disposable Linux fixture with two offline agents and three Web accounts."""
+"""Disposable Linux fixture with two offline agents and five Web accounts."""
 import base64
 import http.cookiejar
 import json
@@ -13,11 +13,15 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+sys.path.insert(0, "/opt/rooms")
 sys.path.insert(0, "/opt/rooms/server")
+from docker.test.web.continuity import check_transfer
 from rooms.errors import RoomsError
 from rooms.opencode import OpenCode
 
 OWNER = Path("/home/room1")
+ACCOUNTS = ("room1", "user1", "user2", "user3", "user4")
+MODEL_PORT = 5100
 SOCKET = Path("/run/openchamber-rooms/rooms.sock")
 ZIP = Path("/opt/packages/rooms-web.zip")
 BRIDGE = "/opt/rooms/deploy/project-bridge.mjs"
@@ -76,7 +80,7 @@ class Model(BaseHTTPRequestHandler):
 def launch(user, args, **extra):
     account = pwd.getpwnam(user)
     env = dict(PATH=os.environ["PATH"], HOME=account.pw_dir, USER=user, LANG="C.UTF-8", **extra)
-    child = subprocess.Popen(args, user=user, group=account.pw_gid, extra_groups=[],
+    child = subprocess.Popen(args, user=user, group=account.pw_gid, extra_groups=os.getgrouplist(user, account.pw_gid),
                              env=env, cwd=account.pw_dir, umask=0o077)
     children.append(child)
     return child
@@ -139,7 +143,7 @@ def install(web, password, *, owner):
 
 
 def start_model():
-    model = ThreadingHTTPServer(("127.0.0.1", 4100), Model)
+    model = ThreadingHTTPServer(("127.0.0.1", MODEL_PORT), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
 
 
@@ -149,7 +153,7 @@ def start_opencode(user, port, password):
         {"action": "shell", "resource": "python3 /opt/rooms/docker/test/web/probe.py", "effect": "allow"},
     ], "providers": {"local": {
         "name": "Local", "package": "@opencode/ai/providers/openai-compatible",
-        "settings": {"baseURL": "http://127.0.0.1:4100/v1", "apiKey": "fixture"},
+        "settings": {"baseURL": f"http://127.0.0.1:{MODEL_PORT}/v1", "apiKey": "fixture"},
         "models": {"fixture": {"name": "Fixture", "limit": {"context": 32768, "output": 8192}}},
     }}}, user)
     launch(user, ["opencode", "serve", "--port", str(port)], OPENCODE_CONFIG=str(config),
@@ -217,15 +221,19 @@ def main():
         projects[key] = {"directory": str(root), "specs": str(root / "specs"), "opencode_socket": str(api / "api.sock"),
                          "label": f"Proyecto {key} · {PROJECTS[key][0]}",
                          "opencode_password_file": str(api / "password")}
-    write(OWNER / "rooms.json", {"owner": "room1", "members": ["user1", "user2"], "socket_path": str(SOCKET),
+    write(OWNER / "rooms.json", {"owner": "room1", "members": ["user3"], "member_groups": ["reviewers"],
+          "access_requests": {"enabled": True}, "socket_path": str(SOCKET),
           "database_path": "rooms.db", "projects": projects})
-    for i, user in enumerate(["room1", "user1", "user2"]):
+    for i, user in enumerate(ACCOUNTS):
         port = 4096 + i
         secret = secrets.token_urlsafe(32) if i else Path("/run/agent-A/password").read_text()
         if i:
-            subprocess.run([sys.executable, __file__, "check-member"], user=user, group=pwd.getpwnam(user).pw_gid,
-                           extra_groups=[], check=True)
+            gid = pwd.getpwnam(user).pw_gid
+            subprocess.run([sys.executable, __file__, "check-member"], user=user, group=gid,
+                           extra_groups=os.getgrouplist(user, gid), check=True)
             start_opencode(user, port, secret)
+            if user == "user3" and os.environ.get("ROOMS_TEST_TRANSFER") == "1":
+                check_transfer(OpenCode(f"http://127.0.0.1:{port}", secret), clients["A"], OWNER / "A", wait_for)
         origin = f"http://127.0.0.1:{port}"
         # Public fixture value for the loopback demo only. OpenCode credentials stay random.
         ui_password = "rooms-demo" if os.environ.get("ROOMS_DEV_DEMO") == "1" else secrets.token_urlsafe(24)
@@ -246,11 +254,11 @@ def main():
     rooms = launch("room1", args)
     Path("/run/rooms.pid").write_text(str(rooms.pid))
     wait_for(SOCKET.is_socket, "Rooms socket")
-    for port in (3101, 3102, 3103):
+    for port in range(3101, 3101 + len(ACCOUNTS)):
         install(f"http://127.0.0.1:{port}", Path(f"/run/web-{port}").read_text(), owner=port == 3101)
     Path("/run/web-ready").touch()
     web = json.loads(Path("/usr/local/lib/node_modules/@openchamber/web/package.json").read_text())
-    print(f"Ready: OpenChamber Web {web['version']} / OpenCode 2.6.4 / room1 + user1 + user2")
+    print(f"Ready: OpenChamber Web {web['version']} / OpenCode 2.6.4 / {', '.join(ACCOUNTS)}")
     while True:
         if rooms.poll() is not None:
             children.remove(rooms)

@@ -42,6 +42,7 @@ services:
     init: true
     environment:
       ROOMS_DEV_DEMO: "${ROOMS_DEV_DEMO:-0}"
+      ROOMS_TEST_TRANSFER: "${ROOMS_TEST_TRANSFER:-0}"
     shm_size: 1gb
     healthcheck:
       test: ["CMD", "test", "-f", "/run/web-ready"]
@@ -52,6 +53,8 @@ services:
       - "127.0.0.1::3101"
       - "127.0.0.1::3102"
       - "127.0.0.1::3103"
+      - "127.0.0.1::3104"
+      - "127.0.0.1::3105"
 
 volumes:
   project-a:

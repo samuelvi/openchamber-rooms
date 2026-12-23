@@ -21,6 +21,7 @@
 !docker/test/web/compose.yml
 !docker/test/web/start.py
 !docker/test/web/seed.py
+!docker/test/web/continuity.py
 !docker/test/web/probe.py
 !docker/test/web/suite.mjs
 !docker/scripts/

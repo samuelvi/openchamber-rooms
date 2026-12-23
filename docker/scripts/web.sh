@@ -5,6 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 checkout="$(printf %s "$root" | sha256sum | cut -c1-12)"
 project="rooms-web-${checkout}"
 export ROOMS_DEV_DEMO=0
+export ROOMS_TEST_TRANSFER=0
 if [[ "$1" == dev-demo-* ]]; then
   project="${project}-demo"
   ROOMS_DEV_DEMO=1
@@ -28,8 +29,10 @@ up() {
 case "$1" in
   test-web)
     project="${project}-run-$$-${RANDOM}"
+    ROOMS_TEST_TRANSFER=1
     trap 'compose down --volumes' EXIT
     up
+    compose logs web | grep 'Transfer:'
     artifacts="$(mktemp -d)"
     printf 'Screenshots: %s\n' "$artifacts"
     result=0
@@ -42,11 +45,13 @@ case "$1" in
     if [[ "$1" == dev-demo-up ]]; then
       compose exec -T --user room1 web python3 docker/test/web/seed.py
     fi
-    printf 'Owner: http://%s\nMember (user1): http://%s\nMember (user2): http://%s\n' \
-      "$(compose port web 3101)" "$(compose port web 3102)" "$(compose port web 3103)"
+    printf 'Owner: http://%s\n' "$(compose port web 3101)"
+    for port in 3102 3103 3104 3105; do
+      printf 'user%d: http://%s\n' "$((port - 3101))" "$(compose port web "$port")"
+    done
     ;;
   test-web-access|dev-demo-access)
-    for port in 3101 3102 3103; do
+    for port in 3101 3102 3103 3104 3105; do
       printf 'http://%s\n' "$(compose port web "$port")"
       compose exec -T web cat "/run/web-$port"
       printf '\n'
