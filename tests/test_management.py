@@ -168,7 +168,7 @@ class ManagementTests(RoomsTestCase):
             self.call("room1", "rooms.delete", **args)
         self.assertEqual(busy.exception.code, "BUSY")
         store.finish_dispatch(room["id"], "n", "accepted")
-        with patch.object(store, "_audit", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+        with patch.object(store, "audit", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.call("room1", "rooms.delete", **args)
         self.assertEqual(store.room(room["id"], "room1"), room)
         self.assertEqual(store.submission_by_nonce(room["id"], "user1", "n")["text"], "test")

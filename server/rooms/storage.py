@@ -184,14 +184,14 @@ class Store:
             self.db.execute("UPDATE rooms SET owner=?,revision=revision+1", (successor.username,))
             self.db.execute("DELETE FROM accounts WHERE username=?", (successor.username,))
             self.db.execute("DELETE FROM notifications WHERE username IN (?,?)", (current.username, successor.username))
-            self._audit(current.username, "owner.transfer", successor.username)
+            self.audit(current.username, "owner.transfer", successor.username)
 
     def notify(self, username: str, event: str, target: str) -> None:
         self.db.execute("INSERT INTO notifications(username,event,target,created_at) VALUES(?,?,?,?)",
                         (username, event, target, time.time()))
 
     def resolve_pending(self, state: str, *, room: str | None = None, username: str | None = None,
-                        request: str | None = None, expired: bool = False, actor: str = "system") -> None:
+                        request: str | None = None, actor: str = "system") -> None:
         filters = ["state='pending'"]
         params: list[str | float] = []
         for column, value in (("room_id", room), ("username", username), ("id", request)):
@@ -199,7 +199,7 @@ class Store:
                 filters.append(f"{column}=?")
                 params.append(value)
         now = time.time()
-        if expired:
+        if state == "expired":
             filters.append("expires_at<=?")
             params.append(now)
         rows = self.db.execute(
@@ -207,7 +207,7 @@ class Store:
             + " AND ".join(filters) + " RETURNING id,username,state", (now, state, now, *params))
         for row in rows:
             event = f"access.{row['state']}"
-            self._audit("system" if row["state"] == "expired" else actor, event, row["id"])
+            self.audit("system" if row["state"] == "expired" else actor, event, row["id"])
             self.notify(row["username"], event, row["id"])
             if request and row["state"] != state:
                 raise RoomsError("NOT_FOUND", "pending request not found")
@@ -220,10 +220,11 @@ class Store:
         self.resolve_pending("invalidated", username=username, actor=actor)
         self.db.execute("DELETE FROM leases WHERE username=?", (username,))
 
-    def _audit(self, actor: str, action: str, target: str, result: str = "ok"):
+    def audit(self, actor: str, action: str, target: str) -> None:
+        """Record a successful change within the caller's transaction."""
         self.db.execute(
-            "INSERT INTO audit(actor, action, target, result, created_at) VALUES(?,?,?,?,?)",
-            (actor, action, target, result, time.time()),
+            "INSERT INTO audit(actor, action, target, result, created_at) VALUES(?,?,?,'ok',?)",
+            (actor, action, target, time.time()),
         )
 
     def create_room(self, project_id: str, session_id: str, owner: str, name: str, title: str) -> dict:
@@ -245,7 +246,7 @@ class Store:
                 "INSERT INTO members VALUES(?,?,?,?,?)",
                 (room_id, owner, "owner", 1, time.time()),
             )
-            self._audit(owner, "room.share", room_id)
+            self.audit(owner, "room.share", room_id)
         return self.room(room_id, owner)
 
     def _rooms(self, actor: str, room_id: str | None = None) -> list[dict]:
@@ -346,7 +347,7 @@ class Store:
                 self.db.execute("DELETE FROM additional_projects WHERE room_id=? AND project_id=?", (room_id, remove))
                 action = "project.remove"
             self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
-            self._audit(actor, action, f"{room_id}:{project}")
+            self.audit(actor, action, f"{room_id}:{project}")
             return self.room(room_id, actor)
 
     def check_revision(self, room_id: str, actor: str, revision: int) -> dict:
@@ -359,7 +360,7 @@ class Store:
         with self.lock, self.db:
             self.check_revision(room_id, actor, revision)
             self.db.execute("UPDATE rooms SET name=?, revision=revision+1 WHERE id=?", (name, room_id))
-            self._audit(actor, "room.update", room_id)
+            self.audit(actor, "room.update", room_id)
             return self.room(room_id, actor)
 
     def delete_room(self, room_id: str, actor: str, revision: int) -> dict:
@@ -373,7 +374,7 @@ class Store:
             self.db.execute("DELETE FROM submissions WHERE room_id=?", (room_id,))
             self.db.execute("DELETE FROM members WHERE room_id=?", (room_id,))
             self.db.execute("DELETE FROM rooms WHERE id=?", (room_id,))
-            self._audit(actor, "room.delete", room_id)
+            self.audit(actor, "room.delete", room_id)
             return {"deleted": room_id}
 
     def grant(self, room_id: str, actor: str, username: str, action: str) -> None:
@@ -389,9 +390,7 @@ class Store:
             "ON CONFLICT(room_id, username) DO UPDATE SET active=1,created_at=excluded.created_at",
             (room_id, username, "member", 1, time.time()),
         )
-        self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
-        self._audit(actor, action, f"{room_id}:{username}")
-        self.notify(username, action, room_id)
+        self._membership_changed(room_id, actor, username, action)
 
     def _remove_member(self, room_id: str, actor: str, username: str, action: str) -> None:
         changed = self.db.execute(
@@ -400,8 +399,11 @@ class Store:
         if not changed.rowcount:
             raise RoomsError("FORBIDDEN", "active membership required")
         self.db.execute("DELETE FROM leases WHERE room_id=? AND username=?", (room_id, username))
+        self._membership_changed(room_id, actor, username, action)
+
+    def _membership_changed(self, room_id: str, actor: str, username: str, action: str) -> None:
         self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
-        self._audit(actor, action, f"{room_id}:{username}")
+        self.audit(actor, action, f"{room_id}:{username}")
         self.notify(username, action, room_id)
 
     def leave(self, room_id: str, actor: str) -> None:
@@ -425,7 +427,7 @@ class Store:
             self.db.execute("DELETE FROM room_access_codes WHERE room_id=?", (room_id,))
             self.resolve_pending("invalidated", room=room_id, actor=actor)
             self.db.execute("DELETE FROM leases WHERE room_id=?", (room_id,))
-            self._audit(actor, "room.close", room_id)
+            self.audit(actor, "room.close", room_id)
         return self.room(room_id, actor)
 
     def reopen_room(self, room_id: str, actor: str) -> dict:
@@ -438,7 +440,7 @@ class Store:
             self.db.execute(
                 "UPDATE members SET active=0 WHERE room_id=? AND role!='owner'", (room_id,)
             )
-            self._audit(actor, "room.reopen", room_id)
+            self.audit(actor, "room.reopen", room_id)
         return self.room(room_id, actor)
 
     def _find_submission(self, room_id: str, nonce: str) -> dict | None:
@@ -470,7 +472,7 @@ class Store:
             "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?,?)",
             (room_id, nonce, actor, message_id, text, PENDING, now, now, target["sessionId"]),
         )
-        self._audit(actor, "chat.send", room_id)
+        self.audit(actor, "chat.send", room_id)
         return self._require_submission(room_id, nonce)
 
     @locked

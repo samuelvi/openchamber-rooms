@@ -10,6 +10,7 @@ from .limits import valid_field
 from .storage import Store
 
 MAX_INVITEES = 50
+ACTIVITY_LIMIT = 100
 RECONCILE_SECONDS = 30
 
 
@@ -137,17 +138,18 @@ class Access:
                     self.db.execute("UPDATE accounts SET suspended=? WHERE username=?", (suspend, username))
                     if suspend:
                         self.store.invalidate_user(username, self.owner.username, "room.suspended")
-                    self.store._audit(self.owner.username, op, username)
+                    self.store.audit(self.owner.username, op, username)
             return {"username": username, "suspended": suspend}
 
     def activity(self, actor: str, op: str, data: dict):
         with self.store.lock:
             if op == "audit.list":
-                return [dict(row) for row in self.db.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 100")]
+                return [dict(row) for row in self.db.execute("SELECT * FROM audit ORDER BY id DESC LIMIT ?",
+                                                            (ACTIVITY_LIMIT,))]
             if op == "notifications.list":
                 return [dict(row) for row in self.db.execute(
                     "SELECT id,event,target,created_at,seen FROM notifications WHERE username=? "
-                    "ORDER BY seen,id DESC LIMIT 100", (actor,))]
+                    "ORDER BY seen,id DESC LIMIT ?", (actor, ACTIVITY_LIMIT))]
             if op == "notifications.read":
                 number = data.get("id")
                 if type(number) is not int or not 0 < number < 2**63:

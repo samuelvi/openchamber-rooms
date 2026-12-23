@@ -12,6 +12,7 @@ from .identity import Identity
 LINK_PREFIX = "rooms:request#"
 ATTEMPTS_PER_MINUTE = 10
 MAX_REASON = 500
+REQUEST_LIMIT = 100
 DAY = 86400
 
 
@@ -33,7 +34,7 @@ class AccessRequests:
             if not owner and op not in {"accessRequests.create", "accessRequests.list", "accessRequests.cancel"}:
                 raise RoomsError("FORBIDDEN", "configured owner required")
             with self.db:
-                self.store.resolve_pending("expired", expired=True)
+                self.store.resolve_pending("expired")
             if op == "accessRequests.list":
                 return self._list(peer, owner)
             if not self.access.config.requests_enabled:
@@ -53,7 +54,7 @@ class AccessRequests:
         self.store.require_active(room_id, actor)
         with self.db:
             self.db.execute("DELETE FROM room_access_codes WHERE room_id=?", (room_id,))
-            self.store._audit(actor, op, room_id)
+            self.store.audit(actor, op, room_id)
             if op == "accessCodes.revoke":
                 return {"revoked": True}
             code = secrets.token_urlsafe(32)
@@ -79,7 +80,7 @@ class AccessRequests:
         code = required(data, "code").strip().removeprefix(LINK_PREFIX)
         reason = data.get("reason", "")
         if not isinstance(reason, str) or len(reason) > MAX_REASON or (reason and not reason.isprintable()):
-            raise RoomsError("INVALID", "reason must be at most 500 printable characters")
+            raise RoomsError("INVALID", f"reason must be at most {MAX_REASON} printable characters")
         now = time.time()
         room = self.db.execute("""
             SELECT r.id,r.revision FROM room_access_codes c JOIN rooms r ON r.id=c.room_id
@@ -99,20 +100,22 @@ class AccessRequests:
         with self.db:
             self.db.execute("INSERT INTO access_requests VALUES(?,?,?,?,?,?,'pending',?,?,NULL)",
                             (key, room_id, actor, peer.uid, reason.strip(), room["revision"], now, now + self.ttl))
-            self.store._audit(actor, "access.pending", key)
+            self.store.audit(actor, "access.pending", key)
             self.store.notify(self.access.owner.username, "access.pending", key)
         return {"id": key, "state": "pending"}
 
     def _list(self, peer: Identity, owner: bool) -> list[dict]:
         fields = "id,username,reason,state,created_at,expires_at,resolved_at"
+        scope = ""
+        params: tuple = ()
         if owner:
             self.access.reconcile()
-            rows = self.db.execute(f"SELECT {fields},room_id,revision FROM access_requests "
-                                   "ORDER BY state='pending' DESC,created_at DESC LIMIT 100")
+            fields += ",room_id,revision"
         else:
-            rows = self.db.execute(f"SELECT {fields} FROM access_requests WHERE username=? AND uid=? "
-                                   "ORDER BY state='pending' DESC,created_at DESC LIMIT 100",
-                                   (peer.username, peer.uid))
+            scope = "WHERE username=? AND uid=?"
+            params = (peer.username, peer.uid)
+        rows = self.db.execute(f"SELECT {fields} FROM access_requests {scope} "
+                               "ORDER BY state='pending' DESC,created_at DESC LIMIT ?", (*params, REQUEST_LIMIT))
         return [dict(row) for row in rows]
 
     def _decide(self, actor: str, data: dict, state: str) -> dict:
