@@ -8,7 +8,9 @@ from functools import wraps
 from pathlib import Path
 
 from .errors import RoomsError
+from .identity import Identity
 from .limits import KIB, MAX_PROMPT_BYTES
+from .migration import ACCESS_SCHEMA, SCHEMA_VERSION, check_owner
 
 RECENT_SUBMISSION_LIMIT = 25
 LEASE_TTL_SECONDS = 90
@@ -94,7 +96,8 @@ def locked(method):
 
 
 class Store:
-    def __init__(self, path: Path, bindings: dict[str, tuple[str, str, str]] | None = None):
+    def __init__(self, path: Path, bindings: dict[str, tuple[str, str, str]] | None = None,
+                 owner: Identity | None = None):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         with ExitStack() as cleanup:
@@ -106,7 +109,7 @@ class Store:
             self.db = sqlite3.connect(path, check_same_thread=False)
             cleanup.callback(self.db.close)
             self.db.row_factory = sqlite3.Row
-            self._initialize(bindings)
+            self._initialize(bindings, owner)
             cleanup.pop_all()
 
     def _check_bindings(self, bindings: dict[str, tuple[str, str, str]] | None) -> None:
@@ -130,12 +133,14 @@ class Store:
             if bindings.get(row[0]) != tuple(row[1:]):
                 raise RoomsError("INVALID", "project binding changed or missing; use a fresh Rooms database")
 
-    def _initialize(self, bindings: dict[str, tuple[str, str, str]] | None) -> None:
+    def _initialize(self, bindings: dict[str, tuple[str, str, str]] | None, owner: Identity | None) -> None:
         # Even enabling WAL in SCHEMA modifies the database on disk.
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 2:
+        if version > SCHEMA_VERSION:
             raise RoomsError("INVALID", "database requires a newer Rooms server")
         self._check_bindings(bindings)
+        if owner:
+            check_owner(self.db, version, owner)
         self.db.executescript(SCHEMA)
         if version == 0:
             self.db.executescript("""
@@ -155,6 +160,10 @@ class Store:
                 PRAGMA user_version=2;
                 COMMIT;
             """)
+        if version < 3:
+            self.db.executescript(ACCESS_SCHEMA)
+        if owner:
+            self.db.execute("INSERT OR IGNORE INTO installation VALUES(1,?,?)", (owner.username, owner.uid))
         if bindings is not None:
             self.db.execute("DELETE FROM project_bindings")
             self.db.executemany("INSERT INTO project_bindings VALUES (?,?,?,?)",
@@ -162,6 +171,54 @@ class Store:
         # A previous process may have stopped after upstream acceptance.
         self.db.execute("UPDATE submissions SET state=? WHERE state=?", (UNCERTAIN, DISPATCHING))
         self.db.commit()
+
+    def transfer_owner(self, current: Identity, successor: Identity) -> None:
+        """Offline operation. Reconfirm every grant under the new authority."""
+        with self.lock, self.db:
+            check_owner(self.db, SCHEMA_VERSION, current)
+            if successor.uid == current.uid or successor.username == current.username:
+                raise RoomsError("INVALID", "choose a different account")
+            self.db.execute("UPDATE installation SET owner=?,uid=?", (successor.username, successor.uid))
+            self.db.execute("DELETE FROM leases")
+            self.db.execute("DELETE FROM room_access_codes")
+            self.resolve_pending("invalidated")
+            self.db.execute("UPDATE members SET active=0,role='member'")
+            self.db.execute("INSERT OR REPLACE INTO members SELECT id,?,'owner',1,? FROM rooms",
+                            (successor.username, time.time()))
+            self.db.execute("UPDATE rooms SET owner=?,revision=revision+1", (successor.username,))
+            self.db.execute("DELETE FROM accounts WHERE username=?", (successor.username,))
+            self.db.execute("DELETE FROM notifications WHERE username IN (?,?)", (current.username, successor.username))
+            self._audit(current.username, "owner.transfer", successor.username)
+
+    def notify(self, username: str, event: str, target: str) -> None:
+        self.db.execute("INSERT INTO notifications(username,event,target,created_at) VALUES(?,?,?,?)",
+                        (username, event, target, time.time()))
+
+    def resolve_pending(self, state: str, *, room: str | None = None, username: str | None = None,
+                        request: str | None = None, expired: bool = False, actor: str = "system") -> None:
+        filters = ["state='pending'"]
+        params: list[str | float] = []
+        for column, value in (("room_id", room), ("username", username), ("id", request)):
+            if value is not None:
+                filters.append(f"{column}=?")
+                params.append(value)
+        if expired:
+            filters.append("expires_at<=?")
+            params.append(time.time())
+        rows = self.db.execute(
+            "UPDATE access_requests SET state=?,resolved_at=? WHERE " + " AND ".join(filters)
+            + " RETURNING id,username", (state, time.time(), *params))
+        for row in rows:
+            self._audit(actor, f"access.{state}", row["id"])
+            self.notify(row["username"], f"access.{state}", row["id"])
+
+    def invalidate_user(self, username: str, actor: str, reason: str) -> None:
+        rooms = self.db.execute("SELECT room_id FROM members WHERE username=? AND active=1 AND role='member'",
+                                (username,)).fetchall()
+        for row in rooms:
+            self._remove_member(row[0], actor, username, reason)
+        self.resolve_pending("invalidated", username=username, actor=actor)
+        self.db.execute("DELETE FROM leases WHERE username=?", (username,))
 
     def _audit(self, actor: str, action: str, target: str, result: str = "ok"):
         self.db.execute(
@@ -312,27 +369,47 @@ class Store:
                                (room_id, DISPATCHING)).fetchone():
                 raise RoomsError("BUSY", "A message is being sent. Try again shortly.")
             self.db.execute("DELETE FROM leases WHERE room_id=?", (room_id,))
+            self.resolve_pending("invalidated", room=room_id, actor=actor)
             self.db.execute("DELETE FROM submissions WHERE room_id=?", (room_id,))
             self.db.execute("DELETE FROM members WHERE room_id=?", (room_id,))
             self.db.execute("DELETE FROM rooms WHERE id=?", (room_id,))
             self._audit(actor, "room.delete", room_id)
             return {"deleted": room_id}
 
-    @locked
-    def add_member(self, room_id: str, actor: str, username: str) -> dict:
+    def grant(self, room_id: str, actor: str, username: str, action: str) -> None:
         if username == actor:
             raise RoomsError("INVALID", "owner already belongs to this room")
         if self.require_owner(room_id, actor)["state"] != "active":
             raise RoomsError("INVALID", "room is closed")
-        with self.db:
-            self.db.execute(
-                "INSERT INTO members VALUES(?,?,?,?,?) "
-                "ON CONFLICT(room_id, username) DO UPDATE SET active=1",
-                (room_id, username, "member", 1, time.time()),
-            )
-            self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
-            self._audit(actor, "room.invite", f"{room_id}:{username}")
+        self.db.execute(
+            "INSERT INTO members VALUES(?,?,?,?,?) "
+            "ON CONFLICT(room_id, username) DO UPDATE SET active=1,created_at=excluded.created_at",
+            (room_id, username, "member", 1, time.time()),
+        )
+        self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
+        self._audit(actor, action, f"{room_id}:{username}")
+        self.notify(username, action, room_id)
+
+    def add_member(self, room_id: str, actor: str, username: str) -> dict:
+        with self.lock, self.db:
+            self.grant(room_id, actor, username, "room.invite")
+            self.resolve_pending("invalidated", room=room_id, username=username, actor=actor)
         return self.room(room_id, actor)
+
+    def _remove_member(self, room_id: str, actor: str, username: str, action: str) -> None:
+        changed = self.db.execute(
+            "UPDATE members SET active=0 WHERE room_id=? AND username=? AND active=1 AND role='member'",
+            (room_id, username))
+        if not changed.rowcount:
+            raise RoomsError("FORBIDDEN", "active membership required")
+        self.db.execute("DELETE FROM leases WHERE room_id=? AND username=?", (room_id, username))
+        self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
+        self._audit(actor, action, f"{room_id}:{username}")
+        self.notify(username, action, room_id)
+
+    def leave(self, room_id: str, actor: str) -> None:
+        with self.lock, self.db:
+            self._remove_member(room_id, actor, actor, "room.leave")
 
     @locked
     def revoke(self, room_id: str, actor: str, username: str) -> dict:
@@ -340,15 +417,7 @@ class Store:
         if username == actor:
             raise RoomsError("INVALID", "owner cannot revoke itself")
         with self.db:
-            self.db.execute(
-                "UPDATE members SET active=0 WHERE room_id=? AND username=?",
-                (room_id, username),
-            )
-            self.db.execute(
-                "DELETE FROM leases WHERE room_id=? AND username=?", (room_id, username)
-            )
-            self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room_id,))
-            self._audit(actor, "room.revoke", f"{room_id}:{username}")
+            self._remove_member(room_id, actor, username, "room.revoke")
         return self.room(room_id, actor)
 
     @locked
@@ -356,6 +425,8 @@ class Store:
         self.require_owner(room_id, actor)
         with self.db:
             self.db.execute("UPDATE rooms SET state='closed', revision=revision+1 WHERE id=?", (room_id,))
+            self.db.execute("DELETE FROM room_access_codes WHERE room_id=?", (room_id,))
+            self.resolve_pending("invalidated", room=room_id, actor=actor)
             self.db.execute("DELETE FROM leases WHERE room_id=?", (room_id,))
             self._audit(actor, "room.close", room_id)
         return self.room(room_id, actor)

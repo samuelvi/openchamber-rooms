@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
 from rooms.errors import RoomsError
+from rooms.identity import Identity
 from rooms.opencode import OpenCode
 from rooms.storage import SCHEMA, Store
 from tests.test_rooms import RoomsTestCase
@@ -17,7 +18,7 @@ class ManagementTests(RoomsTestCase):
         path = self.server.config.database_path.with_name("future.db")
         db = sqlite3.connect(path)
         try:
-            db.execute("PRAGMA user_version=3")
+            db.execute("PRAGMA user_version=4")
         finally:
             db.close()
         original = path.read_bytes()
@@ -33,6 +34,30 @@ class ManagementTests(RoomsTestCase):
             self.assertEqual(path.read_bytes(), original)
         else:
             self.fail("opened a database from a newer server")
+
+    def test_owner_binding_survives_restart_and_transfer_withdraws_grants(self):
+        path = self.server.config.database_path.with_name("installation.db")
+        owner = Identity(1060, "lead")
+        next_owner = Identity(1090, "successor")
+        store = Store(path, owner=owner)
+        room = store.create_room("a", "s", owner.username, "name", "title")
+        store.add_member(room["id"], "lead", "guest")
+        store.db.close()
+        store.process_lock.close()
+        for invalid in [next_owner, Identity(1010, "lead")]:
+            with self.assertRaisesRegex(RoomsError, "owner changed"):
+                Store(path, owner=invalid)
+        store = Store(path, owner=owner)
+        store.transfer_owner(owner, next_owner)
+        store.db.close()
+        store.process_lock.close()
+        store = Store(path, owner=next_owner)
+        self.addCleanup(store.process_lock.close)
+        self.addCleanup(store.db.close)
+        self.assertEqual(store.list_rooms("guest"), [])
+        self.assertEqual(store.list_rooms("lead"), [])
+        self.assertEqual(store.require_owner(room["id"], "successor")["sessionId"], "s")
+        self.assertTrue(store.db.execute("SELECT 1 FROM audit WHERE action='owner.transfer'").fetchone())
 
     def test_existing_database_migrates_once_without_opencode(self):
         path = self.server.config.database_path.with_name("old.db")

@@ -3,12 +3,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "server"))
 
 from rooms.config import Agent, Config
 from rooms.errors import RoomsError
+from rooms.identity import lookup
 from rooms.server import RoomsServer
 
 
@@ -56,9 +58,16 @@ def project_server(case, root, owner, members):
         return RoomsServer(config), upstream
 
 
+def synthetic_accounts(case, *names):
+    accounts = {name: SimpleNamespace(pw_name=name, pw_uid=i, pw_gid=1000) for i, name in enumerate(names, 1100)}
+    case.enterContext(patch("rooms.identity.lookup", side_effect=lambda n: accounts[n] if n in accounts else lookup(n)))
+    return accounts
+
+
 class RoomsTestCase(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.accounts = synthetic_accounts(self, "room1", "user1", "user2")
         self.server, self.upstream = project_server(self, root, "room1", ("user1", "user2"))
         (root / "main/one.md").write_text("# One\n", encoding="utf-8")
 

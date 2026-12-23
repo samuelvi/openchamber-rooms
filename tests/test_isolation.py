@@ -13,11 +13,12 @@ from rooms.errors import RoomsError
 from rooms.opencode import OpenCode
 from rooms.server import RoomsServer
 from rooms.storage import Store
-from tests.test_rooms import FakeOpenCode
+from tests.test_rooms import FakeOpenCode, synthetic_accounts
 
 
 class IsolationTests(unittest.TestCase):
     def setUp(self):
+        synthetic_accounts(self, "owner", "user1", "user2")
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         projects = {}
         self.agents = {}

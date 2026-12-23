@@ -1,7 +1,7 @@
 import hashlib
 from pathlib import Path
 
-from . import transport
+from . import identity, transport
 from .config import Config, check_agents
 from .errors import RoomsError
 from .files import ProjectFiles
@@ -65,7 +65,8 @@ class RoomsServer:
             password = password_file.read_text(encoding="utf-8") if password_file is not None else None
             self.agents = dict.fromkeys(config.projects, OpenCode(config.opencode_url, password))
         self.files = ProjectFiles(config.session_directories)
-        self.store = Store(config.database_path, bindings)
+        self.owner = identity.Identity(identity.lookup(config.owner).pw_uid, config.owner)
+        self.store = Store(config.database_path, bindings, self.owner)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
 
     def serve(self):
