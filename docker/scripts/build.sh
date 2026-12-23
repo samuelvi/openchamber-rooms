@@ -6,9 +6,6 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp -R /opt/rooms/. "$work/"
 cd "$work"
-if [[ -n "${ROOMS_RELEASE_VERSION:-}" ]]; then
-  npm --prefix extension pkg set "version=$ROOMS_RELEASE_VERSION"
-fi
 python3 -m unittest discover -s tests -v
 extension/node_modules/.bin/tsc --project extension/tsconfig.json
 ROOMS_OUTPUT_DIR="$work" python3 scripts/build.py
@@ -34,8 +31,9 @@ with zipfile.ZipFile("rooms-web.zip") as archive:
     assert b'<html lang="en">' in archive.read("panel/index.html")
     manifest = json.loads(archive.read("package.json"))
     assert manifest == json.loads(Path("extension/package.json").read_text())
-    if version := os.environ.get("ROOMS_RELEASE_VERSION"):
-        assert manifest["version"] == version
+    version = os.environ.get("ROOMS_RELEASE_VERSION")
+    if version and manifest["version"] != version:
+        raise SystemExit(f"Release tag {version} does not match Rooms {manifest['version']}")
     assert manifest["openchamber"]["contributes"]["actions"][0]["label"] == "Share in Rooms"
 with tarfile.open("rooms-server.tar.gz") as archive:
     assert "docs/administration.md" in archive.getnames()
