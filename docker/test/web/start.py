@@ -130,7 +130,9 @@ def install(port, password, *, owner):
     # Members access shared files through Rooms, never through native project paths.
     if owner:
         register_projects(web.request)
-    web.install(ZIP, replace=True, socket=SOCKET if owner else None)
+    web.install(ZIP, replace=False, socket=SOCKET if owner else None)
+    if owner and os.environ.get("ROOMS_TEST_WEB") == "1":
+        web.install(ZIP, replace=True, socket=SOCKET)
 
 
 def start_model():
@@ -223,7 +225,7 @@ def main():
             subprocess.run([sys.executable, __file__, "check-member"], user=user, group=gid,
                            extra_groups=os.getgrouplist(user, gid), check=True)
             start_opencode(user, port, secret)
-            if user == "user3" and os.environ.get("ROOMS_TEST_TRANSFER") == "1":
+            if user == "user3" and os.environ.get("ROOMS_TEST_WEB") == "1":
                 check_transfer(OpenCode(f"http://127.0.0.1:{port}", secret), clients["A"], OWNER / "A", wait_for)
         origin = f"http://127.0.0.1:{port}"
         # Public fixture value for the loopback demo only. OpenCode credentials stay random.

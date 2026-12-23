@@ -21,9 +21,12 @@ def check_transfer(source: OpenCode, worker: OpenCode, target: Path, wait_for) -
         "info": payload["info"], "messages": payload["messages"], "location": {"directory": str(target)},
     })["data"]
     copy = imported["id"]
+    assert copy == session
     assert worker.session(copy)["location"]["directory"] == str(target)
     assert source.session(session)["location"]["directory"] == directory
-    assert before and conversation(worker.messages(copy)) == before
+    assert [item["role"] for item in before] == ["user", "assistant"]
+    assert all(item["id"] for item in before)
+    assert conversation(worker.messages(copy)) == before
     worker.prompt(copy, "msg_" + secrets.token_hex(16), "Synthetic continuation")
     wait_for(lambda: sum(m["type"] == "assistant" for m in worker.messages(copy)) >= 2, "imported reply")
     assert conversation(source.messages(session)) == before

@@ -368,10 +368,57 @@ async function checkAccess(panel, project, readFile) {
   await user.getByText("Confirm removal from all rooms").click();
   await user.getByText("Reactivate").waitFor();
   assert.equal((await readFile(applicant, project)).status(), 403);
+  await view.locator("#refresh").click();
+  await view.locator("#identity").filter({ hasText: "Access denied" }).waitFor();
+  assert.ok(await view.locator("#access-actions").isHidden());
+  assert.equal(await view.locator("#messages").textContent(), "");
   await user.getByText("Reactivate").click();
   await user.getByText("Suspend", { exact: true }).waitFor();
   assert.deepEqual(await sharedProjects(applicant), []);
+  await panel.locator("#access-close").click();
+  await view.locator("#refresh").click();
+  await view.locator("#identity").filter({ hasText: "user3" }).waitFor();
+  await view.locator("#list-empty").waitFor();
   console.log("15: suspension withdraws project access; reactivation grants nothing");
+  await view.locator("#access-requests").click();
+  const submit = async reason => {
+    await view.locator("#access-code").fill(code);
+    await view.locator("#reason").fill(reason);
+    await view.locator("#submit-request").click();
+    const request = view.locator("#access-content article").filter({ hasText: reason });
+    await request.filter({ hasText: "pending" }).waitFor();
+    return request;
+  };
+  const withdrawn = await submit("Withdraw this request");
+  await withdrawn.getByText("Cancel request").click();
+  await withdrawn.filter({ hasText: "cancelled" }).waitFor();
+  await submit("Second review");
+  await view.locator("#access-close").click();
+  await panel.locator("#refresh").click();
+  await panel.locator("#access-requests").filter({ hasText: "(1)" }).click();
+  const second = panel.locator("#access-content article").filter({ hasText: "Second review" });
+  await second.getByText("Reject", { exact: true }).click();
+  await second.filter({ hasText: "rejected" }).waitFor();
+  await panel.locator("#access-close").click();
+  assert.equal((await readFile(applicant, project)).status(), 403);
+  await view.locator("#activity").click();
+  const notice = view.locator("#access-content article").filter({ hasText: "access.rejected" });
+  await notice.getByText("Mark read").click();
+  await notice.locator("button").waitFor({ state: "hidden" });
+  await view.locator("#access-close").click();
+  console.log("16: applicant cancels, owner rejects a new request and applicant reads the notification");
+  await panel.locator("#members-tab").click();
+  await panel.locator("#member").fill("user3");
+  await panel.locator("#invite").click();
+  await panel.locator("#members").filter({ hasText: "user3" }).waitFor();
+  await view.locator("#refresh").click();
+  await view.locator("#rooms button").click();
+  await view.locator("#members-tab").click();
+  assert.equal((await readFile(applicant, project)).status(), 200);
+  await view.locator("#leave").click();
+  await view.locator("#list-empty").waitFor();
+  assert.equal((await readFile(applicant, project)).status(), 403);
+  console.log("17: fresh direct invitation restores access and leaving withdraws the last grant");
 }
 
 try {

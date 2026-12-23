@@ -5,7 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 checkout="$(printf %s "$root" | sha256sum | cut -c1-12)"
 project="rooms-web-${checkout}"
 export ROOMS_DEV_DEMO=0
-export ROOMS_TEST_TRANSFER=0
+export ROOMS_TEST_WEB=0
 if [[ "$1" == dev-demo-* ]]; then
   project="${project}-demo"
   ROOMS_DEV_DEMO=1
@@ -29,7 +29,7 @@ up() {
 case "$1" in
   test-web)
     project="${project}-run-$$-${RANDOM}"
-    ROOMS_TEST_TRANSFER=1
+    ROOMS_TEST_WEB=1
     trap 'compose down --volumes' EXIT
     up
     compose logs web | grep 'Transfer:'
