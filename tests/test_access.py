@@ -1,6 +1,7 @@
 import json
 import socket
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,10 +88,18 @@ class AccessTests(RoomsTestCase):
         self.call("user1", "notifications.read", id=notice["id"])
         self.assertTrue(self.call("user1", "notifications.list")[0]["seen"])
 
-    def test_owner_refresh_retires_access_even_if_member_cannot_connect(self):
+    def test_idle_service_retires_access_even_if_member_cannot_connect(self):
         self.share_room("user1")
-        access = self.server.access
-        with patch("rooms.access.identity.member_uid", return_value=None), \
-                patch("rooms.access.time.monotonic", return_value=access.next_check):
-            self.call("room1", "me")
+        observed = threading.Event()
+
+        def removed(_config, name):
+            if name == "user1":
+                observed.set()
+
+        def idle(_path, _handler):
+            self.assertTrue(observed.wait(timeout=2))
+
+        with patch("rooms.access.identity.member_uid", side_effect=removed), \
+                patch("rooms.access.RECONCILE_SECONDS", 0.01), patch("rooms.transport.serve", idle):
+            self.server.serve()
         self.assertEqual(self.call("user1", "rooms.list"), [])

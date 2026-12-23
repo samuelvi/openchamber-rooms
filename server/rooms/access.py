@@ -1,5 +1,8 @@
 """Authorization of Unix peers and administration of installation-wide access."""
 
+import logging
+import sqlite3
+import threading
 import time
 
 from . import VERSION, identity
@@ -12,6 +15,7 @@ from .storage import Store
 MAX_INVITEES = 50
 ACTIVITY_LIMIT = 100
 RECONCILE_SECONDS = 30
+logger = logging.getLogger(__name__)
 
 
 def required(data: dict, key: str) -> str:
@@ -42,7 +46,17 @@ class Access:
             """).fetchall()
             for row in rows:
                 self._refresh(row[0])
-            self.next_check = time.monotonic() + RECONCILE_SECONDS
+
+    def monitor(self, stop: threading.Event) -> None:
+        """Check outstanding grants even when all browsers are closed."""
+        while not stop.wait(RECONCILE_SECONDS):
+            try:
+                with self.store.lock:
+                    with self.db:
+                        self.store.resolve_pending("expired")
+                    self.reconcile()
+            except (OSError, sqlite3.Error):
+                logger.exception("Could not refresh account eligibility; retrying on the next check")
 
     def _refresh(self, name: str) -> int | None:
         uid = identity.member_uid(self.config, name)
@@ -79,11 +93,8 @@ class Access:
         return False
 
     def describe(self, actor: str, owner: bool) -> dict:
-        # A visible panel refreshes this badge regularly. Avoid fetching histories and
-        # looking up every account on every refresh.
+        # A visible panel refreshes this badge regularly. Avoid fetching histories.
         with self.store.lock:
-            if owner and time.monotonic() >= self.next_check:
-                self.reconcile()
             query = "SELECT COUNT(*) FROM access_requests WHERE state='pending' AND expires_at>?"
             params = (time.time(),) if owner else (time.time(), actor)
             pending = self.db.execute(query if owner else query + " AND username=?", params).fetchone()[0]

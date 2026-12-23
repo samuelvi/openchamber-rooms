@@ -1,4 +1,5 @@
 import hashlib
+import threading
 from pathlib import Path
 
 from . import identity, transport
@@ -65,21 +66,33 @@ class RoomsServer:
         self.requests = AccessRequests(self.access)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
 
-    def serve(self):
-        if self.config.agents:
-            # Native OpenCode requires an existing working directory. No project data is mounted here.
-            base = self.config.socket_path.parent / "shared"
-            base.mkdir(mode=0o711, parents=True, exist_ok=True)
-            if base.is_symlink() or base.stat().st_mode & 0o022:
-                raise RoomsError("INVALID", "unsafe shared directory")
-            base.chmod(0o711)
-            for item in self._projects(self.config.owner):
-                path = base / item["handle"]
-                path.mkdir(mode=0o555, exist_ok=True)
-                if path.is_symlink() or not path.is_dir() or any(path.iterdir()):
-                    raise RoomsError("INVALID", "shared workspace must be an empty directory")
-                path.chmod(0o555)
-        transport.serve(self.config.socket_path, self._connection)
+    def _prepare_workspaces(self) -> None:
+        # Native OpenCode requires an existing working directory. No project data is mounted here.
+        base = self.config.socket_path.parent / "shared"
+        base.mkdir(mode=0o711, parents=True, exist_ok=True)
+        if base.is_symlink() or base.stat().st_mode & 0o022:
+            raise RoomsError("INVALID", "unsafe shared directory")
+        base.chmod(0o711)
+        for item in self._projects(self.config.owner):
+            path = base / item["handle"]
+            path.mkdir(mode=0o555, exist_ok=True)
+            if path.is_symlink() or not path.is_dir() or any(path.iterdir()):
+                raise RoomsError("INVALID", "shared workspace must be an empty directory")
+            path.chmod(0o555)
+
+    def serve(self) -> None:
+        if not self.config.agents:
+            transport.serve(self.config.socket_path, self._connection)
+            return
+        self._prepare_workspaces()
+        stop = threading.Event()
+        monitor = threading.Thread(target=self.access.monitor, args=(stop,), daemon=True)
+        monitor.start()
+        try:
+            transport.serve(self.config.socket_path, self._connection)
+        finally:
+            stop.set()
+            monitor.join()
 
     def _connection(self, connection):
         transport.handle_connection(connection, self.dispatch)
