@@ -3,6 +3,7 @@ import json
 import os
 import platform
 import pwd
+import sqlite3
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -190,6 +191,8 @@ def check_config(config: Config, for_serve: bool = False) -> list[str]:
     problems: list[str] = []
     if platform.system() != "Linux":
         problems.append("production requires Linux for SO_PEERCRED UID authentication")
+    if sqlite3.sqlite_version_info < (3, 35, 0):
+        problems.append("Python must use SQLite 3.35.0 or later for access request updates")
     try:
         endpoint = urlsplit(config.opencode_url)
         # urlsplit validates the port only when it is accessed.

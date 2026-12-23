@@ -62,6 +62,12 @@ class ConfigCheckTests(unittest.TestCase):
         with patch("rooms.config.platform.system", return_value="Darwin"):
             self.assertIn("SO_PEERCRED", check_config(self.config)[0])
 
+    def test_require_sqlite_returning_before_startup(self):
+        with patch("rooms.config.sqlite3.sqlite_version_info", (3, 34, 1)):
+            self.assertIn("SQLite 3.35.0", check_config(self.config)[0])
+        with patch("rooms.config.sqlite3.sqlite_version_info", (3, 35, 0)):
+            self.assertEqual(check_config(self.config), [])
+
     def test_project_ids_must_be_usable_in_requests(self):
         root = self.config.projects["main"]
         for project in ("", "  ", "bad\0id", "x" * 257):
