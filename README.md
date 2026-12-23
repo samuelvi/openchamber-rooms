@@ -101,7 +101,8 @@ make lint
   syntax and yamllint checks YAML files.
 - `make lint-docs` checks Markdown structure, local links and heading anchors with rumdl, Bash examples with
   ShellCheck and spelling with codespell. It also loads `config.example.json` in a temporary directory to compare
-  paths and account settings with the extension manifest and systemd unit and checks package versions.
+  paths and account settings with the extension manifest and both service templates. It verifies package versions
+  and direct README links to every guide. `make docker-build` checks local links again inside the extracted package.
 
 Both checks run without rewriting files. Edit the panel sources in `extension/panel/*.ts` and rebuild to update
 the generated `main.js`. On pushes and pull requests, GitHub Actions runs the checks and Docker tests, builds the

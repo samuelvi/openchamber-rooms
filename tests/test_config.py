@@ -17,18 +17,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExampleConfigTests(unittest.TestCase):
+    def test_readme_links_each_guide_directly(self):
+        readme = (ROOT / "README.md").read_text()
+        for guide in [ROOT / "SECURITY.md", *(ROOT / "docs").glob("*.md")]:
+            with self.subTest(guide=guide.name):
+                self.assertIn(f"]({guide.relative_to(ROOT).as_posix()})", readme)
+
     def test_server_and_plugin_versions_match(self):
         manifest = json.loads((ROOT / "extension/package.json").read_text())
         lock = json.loads((ROOT / "extension/package-lock.json").read_text())
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         for package in (manifest, lock, lock["packages"][""], project):
             self.assertEqual(package["version"], VERSION)
+        self.assertIn(f" {VERSION} ", (ROOT / "README.md").read_text())
 
     def test_example_matches_the_extension_and_service(self):
         manifest = json.loads((ROOT / "extension/package.json").read_text())
         sockets = manifest["openchamber"]["contributes"]["service"]["permissions"]["sockets"]
         socket_path = next(item["path"] for item in sockets if item["id"] == "rooms")
         unit = (ROOT / "deploy/openchamber-rooms.service").read_text().splitlines()
+        init = (ROOT / "deploy/openchamber-rooms.initd").read_text()
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             path = root / "etc/openchamber-rooms/rooms.json"
@@ -46,6 +54,8 @@ class ExampleConfigTests(unittest.TestCase):
             self.assertIn(f"User={config.owner}", unit)
             self.assertEqual(config.member_groups, ("room-members",))
             self.assertIn(f"Group={config.member_groups[0]}", unit)
+            self.assertIn(f'command_user="${{command_user:-{config.owner}:{config.member_groups[0]}}}"', init)
+            self.assertIn(f'config="/{path.relative_to(root)}"', init)
             self.assertTrue(config.requests_enabled)
             self.assertEqual(config.expiration_days, 7)
 

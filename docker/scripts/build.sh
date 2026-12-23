@@ -19,6 +19,7 @@ python3 - <<'PY'
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -53,6 +54,14 @@ with tarfile.open("rooms-server.tar.gz") as archive:
     assert config["access_requests"] == {"enabled": True, "expiration_days": 7}
     with tempfile.TemporaryDirectory() as install:
         archive.extractall(install, filter="data")
+        # A link may be valid in the checkout but point to a file omitted from the release.
+        root = Path(install).resolve()
+        for guide in root.rglob("*.md"):
+            for link in re.findall(r"\]\(([^)#]+)", guide.read_text()):
+                if link.startswith(("https://", "http://", "mailto:")):
+                    continue
+                target = (guide.parent / link).resolve()
+                assert target.is_relative_to(root) and target.exists(), (guide.name, link)
         for command in [["./roomsctl"], ["python3", "deploy/install_plugin.py"], ["python3", "deploy/stage_server.py"]]:
             subprocess.run([*command, "--help"], cwd=install, stdout=subprocess.DEVNULL, check=True)
         assert not any(Path(path).is_absolute() for path in [
