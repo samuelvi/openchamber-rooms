@@ -54,6 +54,13 @@
     dialog label { display:grid; gap:6px; }
     #requests label:not([hidden]) { display:block; }
     dialog .toolbar { justify-content:flex-end; }
+    #access-dialog { width:min(580px,92vw); }
+    #access-content article { border-top:1px solid var(--oc-border,#8884); padding-top:12px; gap:8px; }
+    #access-content .toolbar { justify-content:flex-start; }
+    #access-content p { white-space:pre-wrap; }
+    #access-actions { gap:6px; }
+    #access-actions button { text-align:start; }
+    #code-output { font:inherit; }
     #error { padding:10px; border:1px solid currentColor; border-radius:8px; }
     [hidden], .hidden, :empty:is(#requests,#error,#form-error,#send-status) { display:none; }
     @media (max-width:620px) {
@@ -71,6 +78,11 @@
       <header class="toolbar"><h1 class="grow">Rooms</h1><button type="button" id="refresh" data-es="Actualizar">Refresh</button></header>
       <span id="identity" class="muted" data-es="Conectando…">Connecting…</span>
       <button type="button" id="create" class="primary" data-es="+ Crear sala" hidden>+ Create room</button>
+      <div id="access-actions" class="stack" hidden>
+        <button type="button" id="access-requests" hidden></button>
+        <button type="button" id="users" data-es="Usuarios" hidden>Users</button>
+        <button type="button" id="activity" data-es="Actividad">Activity</button>
+      </div>
       <strong id="list-heading" data-es="Mis salas">My rooms</strong>
       <div id="rooms" class="stack"></div>
       <p class="muted" id="list-empty" hidden data-es="Sin salas compartidas">No shared rooms</p>
@@ -114,10 +126,23 @@
           </section>
           <section id="members-view" class="stack" hidden>
             <div id="members" class="stack"></div>
+            <button type="button" id="leave" class="danger" hidden data-es="Abandonar sala">Leave room</button>
             <div id="invite-form" class="stack" hidden>
               <p class="muted" data-es="Los invitados podrán leer los archivos y el historial de todos los proyectos de esta sala y usar sus agentes. Solo el propietario puede aprobar permisos.">Guests can read files and chat history and use agents for every project in this room. Only the owner can approve permissions.</p>
-              <div class="toolbar"><input id="member" class="grow" aria-label="Member username" placeholder="Username" maxlength="64" required>
+              <span id="invite-scope"></span>
+              <div class="toolbar"><input id="member" class="grow" aria-label="Member username" list="candidates" placeholder="Username" maxlength="2048" required>
+              <datalist id="candidates"></datalist>
               <button type="button" class="primary" id="invite" data-es="Invitar">Invite</button></div>
+              <small data-es="Separa varios usuarios con comas.">Separate multiple usernames with commas.</small>
+              <div id="codes" class="stack" hidden>
+                <p class="muted" data-es="El enlace solo permite solicitar acceso. Generar otro anula el anterior.">A link only allows access requests. Generating a new link replaces the old one.</p>
+                <div class="toolbar">
+                  <button type="button" id="generate" data-es="Generar enlace">Generate link</button>
+                  <button type="button" id="revoke-code" data-es="Revocar enlace">Revoke link</button>
+                </div>
+                <input id="code-output" readonly aria-label="Request link" hidden>
+                <small id="code-status" role="status"></small>
+              </div>
             </div>
           </section>
           <section id="specs-view" class="stack" hidden>
@@ -134,6 +159,19 @@
       </section>
     </main>
   </div>
+  <dialog id="access-dialog" aria-labelledby="access-title"><div class="stack">
+    <header class="toolbar"><h2 id="access-title" class="grow">Access</h2>
+      <button type="button" id="access-close" data-es="Cerrar">Close</button></header>
+    <div id="request-form" class="stack" hidden>
+      <label><span data-es="Código o enlace del propietario">Code or link from the owner</span>
+        <input id="access-code" autocomplete="off" maxlength="256"></label>
+      <label><span data-es="Motivo (opcional)">Reason (optional)</span><input id="reason" maxlength="500"></label>
+      <button type="button" id="submit-request" class="primary" data-es="Solicitar acceso">Request access</button>
+    </div>
+    <input id="search-user" type="search" aria-label="Search users" hidden>
+    <p id="access-error" class="error" role="alert"></p>
+    <div id="access-content" class="stack"></div>
+  </div></dialog>
   <dialog id="room-dialog" aria-labelledby="dialog-title">
     <div class="stack" id="room-form">
       <h2 id="dialog-title">Room</h2>

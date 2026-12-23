@@ -1,4 +1,4 @@
-import { call, element, host, showError, type Room } from "./api";
+import { call, element, host, showError, type Identity, type Room } from "./api";
 
 const dialog = element<HTMLDialogElement>("room-dialog");
 const project = element<HTMLSelectElement>("project");
@@ -15,6 +15,8 @@ const create = element<HTMLButtonElement>("create");
 const tabs = ["chat", "members", "specs"];
 let spanish = false;
 let owner = false;
+let collaboration = false;
+let requestsEnabled = false;
 let current: Room | undefined;
 let saving = false;
 let generation = 0;
@@ -127,8 +129,10 @@ function openTarget() {
   if (owner) openForm("create");
 }
 
-export function setIdentity(username: string, isOwner: boolean, projects: { id: string; label?: string }[]) {
-  owner = isOwner;
+export function setIdentity({ username, capabilities }: Identity, projects: { id: string; label?: string }[]) {
+  owner = capabilities.manage;
+  collaboration = capabilities.collaboration;
+  requestsEnabled = capabilities.accessRequests;
   catalog = projects;
   element("identity").textContent = `${username} · ${owner ? t("Owner", "Propietario") : t("Member", "Miembro")}`;
   create.hidden = !owner;
@@ -139,7 +143,10 @@ export function setIdentity(username: string, isOwner: boolean, projects: { id: 
 
 function renderMembers(room: Room) {
   element("members-tab").textContent = `${t("Members", "Participantes")} (${room.members.length})`;
-  element("invite-form").hidden = !owner;
+  element("invite-form").hidden = !owner || !collaboration;
+  element("leave").hidden = owner;
+  element("codes").hidden = !owner || !requestsEnabled;
+  element("invite-scope").textContent = room.projects.map(p => `${p.projectId} · ${p.sessionTitle}`).join(", ");
   const rows = room.members.map(user => {
     const row = document.createElement("div");
     row.className = "toolbar";
@@ -193,7 +200,8 @@ export function renderRooms(list: Room[], room?: Room) {
   element("status").textContent = owner && !catalog.length ? t("Configure a project first.", "Configura primero un proyecto.") :
     list.length ? t("Choose a room.", "Selecciona una sala.") :
     owner ? t("Create a room from an existing chat.", "Crea una sala a partir de un chat existente.") :
-      t("Ask the owner to invite you.", "Pide al propietario que te invite.");
+      requestsEnabled ? t("Request access with a code from the owner.", "Solicita acceso con el código del propietario.") :
+        t("Ask the owner to invite you.", "Pide al propietario que te invite.");
   element("room-title").textContent = room?.name ?? "";
   element("target").textContent = room ? `${t("Project", "Proyecto")} ${room.projectId} · ${room.sessionTitle}` : "";
   element("target").title = room?.sessionId ?? "";
@@ -225,7 +233,9 @@ async function manage(op: "rooms.invite" | "rooms.revoke" | "rooms.close" | "roo
   try {
     if (op === "rooms.close" && !await canLeave()) return;
     if (current?.id !== room.id) return;
-    await call(op, { roomId: room.id, username });
+    const input = op === "rooms.invite" ?
+      { usernames: username.split(",").map(n => n.trim()), revision: room.revision } : { username };
+    await call(op, { roomId: room.id, ...input });
     if (current?.id !== room.id) return;
     if (op === "rooms.invite") member.value = "";
     await navigate(room.id, false);
@@ -275,7 +285,15 @@ async function save() {
 export function bindRooms(go: Navigate, confirm: () => Promise<boolean>) {
   navigate = go;
   canLeave = confirm;
-  for (const tab of tabs) element(`${tab}-tab`).onclick = () => showTab(tab);
+  for (const tab of tabs) element(`${tab}-tab`).onclick = () => {
+    showTab(tab);
+    if (tab === "members" && owner && collaboration) {
+      void call("users.list").then(users => {
+        element("candidates").replaceChildren(...users.filter(u => !u.suspended &&
+          !current?.members.some(m => m.username === u.username)).map(u => new Option(u.username, u.username)));
+      }).catch(showError);
+    }
+  };
   create.onclick = () => openForm("create");
   roomProject.onchange = () => {
     if (!current) return;

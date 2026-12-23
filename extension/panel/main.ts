@@ -1,4 +1,5 @@
 import { applyHostReady } from "@openchamber/sdk/ui";
+import { bindAccess, resetAccess, showCount, updateAccess } from "./access";
 import { call, element, hasErrorCode, host, showError, utf8, type History, type Room, type Submission } from "./api";
 import { closeEditor, confirmDiscard, dirty, openSpec } from "./editor";
 import { renderRequests } from "./requests";
@@ -18,6 +19,7 @@ const requestPanel = element("requests");
 const specList = element("specs");
 let selected: Room | undefined;
 let username = "";
+let trackRequests = false;
 let mounted = false;
 let refreshId = 0;
 let refreshing = false;
@@ -65,6 +67,7 @@ function renderRoomList(list: Room[], preferred?: string, sessionId?: string) {
     if (active?.state !== "active" || !active.projects.some(p => p.sessionId === id)) pending.delete(id);
   }
   selectRoom(room);
+  updateAccess(list, room);
   renderRooms(list, room);
   return room;
 }
@@ -105,8 +108,11 @@ async function refresh(preferred: string | null = selected?.id ?? "", sessionId 
   const id = ++refreshId;
   refreshing = true;
   try {
-    const list = await call("rooms.list");
+    const [list, applications] = await Promise.all([
+      call("rooms.list"), trackRequests ? call("accessRequests.list") : [],
+    ]);
     if (id !== refreshId) return;
+    showCount(applications.filter(item => item.state === "pending").length);
     element("error").textContent = "";
     const room = renderRoomList(list, preferred ?? undefined, sessionId);
     if (room?.state !== "active") return;
@@ -138,7 +144,14 @@ async function refresh(preferred: string | null = selected?.id ?? "", sessionId 
     if (!specs.value.length) specList.textContent = "No specs.";
   } catch (error) {
     if (id !== refreshId) return;
-    if (hasErrorCode(error, "FORBIDDEN", "NOT_FOUND")) renderRoomList([], "");
+    if (hasErrorCode(error, "FORBIDDEN", "NOT_FOUND")) {
+      renderRoomList([], "");
+      if (hasErrorCode(error, "FORBIDDEN")) {
+        username = "";
+        resetAccess();
+        element("identity").textContent = t("Access denied · Retry with Refresh", "Acceso denegado · Pulsa Actualizar");
+      }
+    }
     showError(error);
   } finally {
     if (id === refreshId) refreshing = false;
@@ -200,9 +213,14 @@ check.onclick = () => void submit("chat.confirm");
 async function initialize() {
   try {
     const identity = await call("me");
-    const owner = identity.role === "owner";
+    if (!identity.capabilities || !identity.version?.startsWith("0.5.")) {
+      throw new Error(t("This plugin needs Rooms Server 0.5.x. Check the service socket.",
+        "Este plugin requiere Rooms Server 0.5.x. Comprueba el socket del servicio."));
+    }
     const projects = await call("projects.list");
-    setIdentity(identity.username, owner, projects);
+    setIdentity(identity, projects);
+    bindAccess(identity, refresh, canSwitch);
+    trackRequests = identity.capabilities.accessRequests;
     username = identity.username;
     await refresh(null);
   } catch (error) {

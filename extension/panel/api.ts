@@ -14,6 +14,15 @@ export const element = <T extends HTMLElement = HTMLElement>(id: string) => {
 
 type Role = "owner" | "member";
 type Member = { username: string; role: Role };
+export type Identity = Member & {
+  version: string;
+  capabilities: { manage: boolean; accessRequests: boolean; collaboration: boolean };
+};
+export type Account = { username: string; suspended: boolean };
+export type Application = {
+  id: string; username: string; reason: string; state: string;
+  room_id?: string; revision?: number; expires_at: number;
+};
 export type Project = {
   sessionTitle: string;
   projectId: string;
@@ -64,7 +73,18 @@ export type Field = {
 export type Form = { id: string; title: string; fields: Field[] };
 
 type Results = {
-  me: Member;
+  me: Identity;
+  "users.list": Account[];
+  "users.get": Account & { rooms: string[]; projects: string[] };
+  "users.suspend": Account;
+  "users.reactivate": Account;
+  "notifications.list": { id: number; event: string; target: string; created_at: number; seen: number }[];
+  "notifications.read": { read: boolean };
+  "audit.list": { actor: string; action: string; target: string; created_at: number }[];
+  "rooms.leave": { left: string };
+  "accessCodes.create": { code: string; link: string; expiresAt: number };
+  "accessCodes.revoke": { revoked: boolean };
+  "accessRequests.list": Application[];
   "projects.list": { id: string; label?: string }[];
   "sessions.list": { id: string; title: string }[];
   "rooms.delete": { deleted: string };
@@ -74,7 +94,8 @@ type Results = {
   "forms.list": Form[];
   "specs.list": Pick<Spec, "name" | "version">[];
   "specs.release": { released: boolean };
-} & Record<`rooms.${"share" | "update" | "invite" | "revoke" | "close" | "reopen" | "addProject" | "removeProject"}`, Room>
+} & Record<`accessRequests.${"create" | "approve" | "reject" | "cancel"}`, Pick<Application, "id" | "state">>
+  & Record<`rooms.${"share" | "update" | "invite" | "revoke" | "close" | "reopen" | "addProject" | "removeProject"}`, Room>
   & Record<`chat.${"send" | "confirm"}`, Submission>
   & Record<`specs.${"read" | "save"}`, Spec>
   & Record<`specs.${"acquire" | "renew"}`, Lease>
