@@ -1,7 +1,7 @@
 WEB_TARGETS := test-web-up test-web test-web-down test-web-access dev-demo-up dev-demo-access dev-demo-down
 .PHONY: docker-build docker-test docker-lint lint lint-code lint-docs $(WEB_TARGETS)
 
-PYTHON_SOURCES := server scripts tests roomsctl docker/test/web
+PYTHON_SOURCES := server scripts tests roomsctl docker/test/web deploy/*.py
 
 $(WEB_TARGETS):
 	bash docker/scripts/web.sh $@

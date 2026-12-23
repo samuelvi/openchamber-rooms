@@ -1,6 +1,5 @@
 """Disposable Linux fixture with two offline agents and five Web accounts."""
 import base64
-import http.cookiejar
 import json
 import os
 import pwd
@@ -9,12 +8,12 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, "/opt/rooms")
 sys.path.insert(0, "/opt/rooms/server")
+from deploy.install_plugin import Web
 from docker.test.web.continuity import check_transfer
 from rooms.errors import RoomsError
 from rooms.opencode import OpenCode
@@ -124,22 +123,14 @@ def register_projects(request):
         request("PUT", "/api/config/settings", json.dumps(changes).encode())
 
 
-def install(web, password, *, owner):
-    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-
-    def request(method, path, data=None, kind="application/json"):
-        req = urllib.request.Request(web + path, data, method=method,
-                                     headers={"Content-Type": kind, "Origin": web})
-        with browser.open(req, timeout=10) as result:
-            return json.loads(result.read() or b"{}")
-    wait_for(lambda: request("GET", "/health") is not None, web)
-    request("POST", "/auth/session", json.dumps({"password": password}).encode())
+def install(port, password, *, owner):
+    web = Web(port)
+    wait_for(lambda: web.request("GET", "/health") is not None, web.origin)
+    web.login(password)
     # Members access shared files through Rooms, never through native project paths.
     if owner:
-        register_projects(request)
-    uploaded = request("POST", "/api/guests/upload?replace=true", ZIP.read_bytes(), "application/octet-stream")
-    guest = uploaded.get("guest", uploaded)
-    request("PUT", f"/api/guests/{guest['id']}/capabilities", b'{"granted":["service"]}')
+        register_projects(web.request)
+    web.install(ZIP, replace=True, socket=SOCKET if owner else None)
 
 
 def start_model():
@@ -255,7 +246,7 @@ def main():
     Path("/run/rooms.pid").write_text(str(rooms.pid))
     wait_for(SOCKET.is_socket, "Rooms socket")
     for port in range(3101, 3101 + len(ACCOUNTS)):
-        install(f"http://127.0.0.1:{port}", Path(f"/run/web-{port}").read_text(), owner=port == 3101)
+        install(port, Path(f"/run/web-{port}").read_text(), owner=port == 3101)
     Path("/run/web-ready").touch()
     web = json.loads(Path("/usr/local/lib/node_modules/@openchamber/web/package.json").read_text())
     print(f"Ready: OpenChamber Web {web['version']} / OpenCode 2.6.4 / {', '.join(ACCOUNTS)}")
