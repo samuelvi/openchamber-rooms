@@ -24,10 +24,11 @@ def main():
             archive.write(path, relative)
     server_tar = output / "rooms-server.tar.gz"
     with tarfile.open(server_tar, "w:gz") as archive:
-        for relative in ["roomsctl", "server", "config.example.json", "docs/administration.md", "docs/validation.md", "deploy"]:
+        for relative in ["roomsctl", "server", "config.example.json", "contracts/v1.json", "SECURITY.md",
+                         "docs/administration.md", "docs/access.md", "docs/validation.md", "deploy"]:
             path = ROOT / relative
             archive.add(path, arcname=relative, filter=lambda info: (
-                None if "/__pycache__/" in f"/{info.name}" or info.name.endswith(".pyc") else info
+                None if "__pycache__" in Path(info.name).parts or info.name.endswith(".pyc") else info
             ))
     checksums = []
     for path in (server_tar, extension_zip):

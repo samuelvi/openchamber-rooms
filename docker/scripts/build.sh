@@ -40,14 +40,21 @@ with tarfile.open("rooms-server.tar.gz") as archive:
     assert archive.getmember("deploy/openchamber-rooms.service").isfile()
     assert archive.getmember("deploy/project-bridge.mjs").isfile()
     assert archive.getmember("deploy/install-web.mjs").isfile()
+    assert archive.getmember("deploy/install_plugin.py").isfile()
+    assert archive.getmember("deploy/stage_server.py").isfile()
+    assert archive.getmember("contracts/v1.json").isfile()
+    assert archive.getmember("SECURITY.md").isfile()
+    assert archive.getmember("docs/access.md").isfile()
     assert archive.getmember("deploy/web-projects.mjs").isfile()
     assert archive.getmember("deploy/openchamber-rooms.initd").mode & 0o111
     config = json.load(archive.extractfile("config.example.json"))
     assert config["owner"] == "room1"
-    assert config["members"] == ["user1", "user2"]
+    assert config["member_groups"] == ["room-members"] and not config["members"]
+    assert config["access_requests"] == {"enabled": True, "expiration_days": 7}
     with tempfile.TemporaryDirectory() as install:
         archive.extractall(install, filter="data")
-        subprocess.run(["./roomsctl", "--help"], cwd=install, stdout=subprocess.DEVNULL, check=True)
+        for command in [["./roomsctl"], ["python3", "deploy/install_plugin.py"], ["python3", "deploy/stage_server.py"]]:
+            subprocess.run([*command, "--help"], cwd=install, stdout=subprocess.DEVNULL, check=True)
         assert not any(Path(path).is_absolute() for path in [
             config["socket_path"], config["database_path"],
             *(entry[key] for entry in config["projects"].values()

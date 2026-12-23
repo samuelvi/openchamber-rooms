@@ -44,6 +44,10 @@ class ExampleConfigTests(unittest.TestCase):
             self.assertEqual(config.projects, {"main": specs})
             self.assertIn(f"ReadWritePaths=/{specs.relative_to(root)}", unit)
             self.assertIn(f"User={config.owner}", unit)
+            self.assertEqual(config.member_groups, ("room-members",))
+            self.assertIn(f"Group={config.member_groups[0]}", unit)
+            self.assertTrue(config.requests_enabled)
+            self.assertEqual(config.expiration_days, 7)
 
 
 class ConfigCheckTests(unittest.TestCase):

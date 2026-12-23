@@ -1,6 +1,6 @@
 # Project isolation demo with Docker
 
-Test one owner and two members in separate rooms. Each room uses a different OpenCode worker with only its own
+Test one owner, two invited members, an applicant and an ineligible account. Each room uses an OpenCode worker with its
 project mounted. The extension is installed and enabled. No host accounts, real projects or API keys are needed.
 
 ## Requirements
@@ -15,18 +15,21 @@ Node, Python, OpenChamber Web and OpenCode. Use synthetic data only.
 make dev-demo-up
 ```
 
-Wait for both `Demo:` lines and three loopback URLs. Ports are assigned at startup.
-The [fixture](../docker/test/web/start.py) runs three Web accounts in the controller. Two separate worker containers
+Wait for both `Demo:` lines and five loopback URLs. Ports are assigned at startup.
+The [fixture](../docker/test/web/start.py) runs five Web accounts in the controller. Two separate worker containers
 have no external network. The [seed script](../docker/test/web/seed.py) connects to Rooms as `room1` to share
-the sessions and invite each user.
+the sessions and invite `user1` and `user2`.
 
 | Fixture | Initial value |
 | --- | --- |
-| Linux group | `room-members` |
+| Socket group | `room-members` |
+| Eligibility group | `reviewers` (primary for `user1`, supplementary for `user2`) |
 | Owner | `room1`, first Web URL |
 | Member `user1`, second Web URL | `Sala A`, project `A`, chat `Review A` |
 | Member `user2`, third Web URL | `Sala B`, project `B`, chat `Review B` |
-| Web password for all three accounts | `rooms-demo` |
+| Individual entry `user3`, fourth Web URL | Can request access, no initial grant |
+| Ineligible `user4`, fifth Web URL | Rooms denies access |
+| Web password for all five accounts | `rooms-demo` |
 | Project brief | `Specs → proyecto.md`, describing the catalog or orders |
 | Editable spec | `Specs → note.md`, initially `Project A` or `Project B` |
 
@@ -45,6 +48,15 @@ make dev-demo-access
 ```
 
 Each password appears below its URL. Rebuilding can replace a previous demo and discard its chats.
+
+## Access request check
+
+Use separate browser profiles for each account. As `room1`, open **Rooms → Sala A → Members → Generate link**.
+Copy the value. As `user3`, open **Rooms → Request access**, paste it and send a request. No room or project
+should be visible yet. As `room1`, open **Access requests**, check the applicant and project A, then approve.
+Refresh `user3` and open Sala A. Verify access to its conversation and `note.md`. Suspend `user3` from **Users**
+and check that new reads fail. Reactivation leaves the room list empty. `user4` cannot request access with the
+same link. See [Room access](access.md) for all operations.
 
 ## Where to find the projects
 
@@ -67,7 +79,7 @@ shared agent. The native session composer uses the personal agent.
 3. As `room1`, select B in Sala A and choose **Remove project**. Confirm and reload Web as `user1`.
    Only A should remain. `user2` retains B through Sala B.
 
-New requests are authorized immediately. Reloading updates the sidebar and clears the previous view.
+Rooms checks the updated grants on each new file request. Reloading updates the sidebar and clears the previous view.
 
 ## Sign-in and verification
 

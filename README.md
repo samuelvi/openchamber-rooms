@@ -1,13 +1,15 @@
 # OpenChamber Rooms · Web
 
-Share an owner's OpenCode session with OpenChamber Web users. Each user keeps their own instance.
+Share project files and OpenCode sessions across individual OpenChamber Web instances. A configurable owner
+manages private rooms. Eligible Linux users join by invitation or request access with the owner's approval.
 
 **Status:** prototype. This checkout requires a separate OpenCode worker for each shared project.
-The [Docker demo](docs/dev-demo.md) uses two isolated workers and three Web accounts.
-Release v0.3.0 predates this change. Install the 0.4.0 server and extension together when building from this checkout.
+The [Docker demo](docs/dev-demo.md) uses two isolated workers and five Web accounts.
+Install the 0.5.0 server and extension together when building from this checkout.
 
 ## Documentation
 
+- [Room access](docs/access.md) — request approval, invite members, review access and withdraw grants.
 - [Project isolation demo](docs/dev-demo.md) — test two rooms with different members in Docker.
 - [Docker build and test environment](docs/docker-build.md) — build packages, run tests and publish a release.
 - [Administration](docs/administration.md) — configure accounts, install the service and upgrade or roll back.
@@ -27,7 +29,8 @@ credentials, tools and network. Rooms sharing one project share its files and ag
 Open **Rooms → + Create room**, select the project and chat, check the suggested name and choose **Create room**.
 Alternatively, open a chat's **Export → Share in Rooms** action to preselect that chat.
 Use **Add project** to attach another project and an unused chat. **Remove project** withdraws that grant.
-Use **Members** to invite or remove a configured account. The **•••** menu lets the owner edit the room name, close
+Use **Members** to invite or remove an eligible account, or generate a request link. Review pending requests
+under **Access requests**. The **•••** menu lets the owner edit the room name, close
 or reopen a room, or permanently delete it. Deletion leaves the original conversation and project files intact.
 Members open Rooms in their own instances to see the shared chat. The service uses the Linux account behind each
 connection; separate browser logins running under one Linux account do not count as separate identities.
@@ -41,7 +44,9 @@ cooperative reservations and version checks. External editors and agent writes d
 
 ## Releases
 
-Download the three files from the same [GitHub release](https://github.com/samuelvi/openchamber-rooms/releases).
+For this checkout, [build the matching packages](docs/docker-build.md) with `make docker-build`.
+For a published version, download all three files from the same
+[GitHub release](https://github.com/samuelvi/openchamber-rooms/releases).
 The web extension is `rooms-web.zip`. The server archive `rooms-server.tar.gz` includes `roomsctl` and
 [OpenRC and systemd service files](docs/administration.md#checking-and-starting).
 Verify both archives in the download directory before installing them.
@@ -57,17 +62,17 @@ GitHub Actions tests the tagged code, builds the packages and publishes them wit
 
 Run `make dev-demo-up` for the [Docker demo](docs/dev-demo.md) with rooms A and B ready to use.
 The owner sees both [sample projects](docs/dev-demo.md#where-to-find-the-projects) in the sidebar.
-Each member starts with one shared project. The Docker image includes the native Web integration.
-For a manual session with no rooms, use `make test-web-up`. Run `make test-web` for a disposable three-account browser
+Two users start with one project each, one can request access, and one is ineligible.
+For a manual session with no rooms, use `make test-web-up`. Run `make test-web` for a disposable five-account browser
 test. See [Web tests](docs/docker-build.md#web-tests).
 
 For a containerized toolchain, run `make docker-build` to compile and package, or `make docker-test` to run backend
 tests.
 
-The server requires Linux and Python 3.12+. For the full backend suite, use Docker: some tests require Linux peer
+The server requires Linux and Python 3.12+ linked to SQLite 3.35.0+. Some tests require Linux peer
 credentials and separate UIDs. The bridge test uses Node, and the panel test uses Chrome or Chromium and a built
-bundle. Local packaging requires Bun and the locked dependencies in `extension/`. Production requires
-separate Linux accounts, OpenChamber Web 2.11.0 or later with extensions enabled, and isolated OpenCode workers.
+bundle. Local packaging requires Bun and the locked dependencies in `extension/`. For collaboration, use
+separate Linux accounts, OpenChamber Web 2.11.0 or 2.11.1 with extensions enabled, and isolated OpenCode workers.
 
 ```bash
 npm ci --prefix extension --ignore-scripts
@@ -90,13 +95,13 @@ npm ci --prefix extension --ignore-scripts
 make lint
 ```
 
-- `make lint-code` runs Ruff and mypy on Python, including tests and `roomsctl`. TypeScript checks the panel,
-  including indexed access. Node checks the bundled panel, service, deployment modules and Web test scripts.
+- `make lint-code` runs Ruff and mypy on Python, including tests, installers and `roomsctl`. TypeScript checks
+  the panel, including indexed access. Node checks the bundled panel, service, deployment modules and Web tests.
   Biome checks TypeScript, JavaScript, HTML and JSON. ShellCheck checks Bash scripts, `sh -n` checks OpenRC
   syntax and yamllint checks YAML files.
 - `make lint-docs` checks Markdown structure, local links and heading anchors with rumdl, Bash examples with
   ShellCheck and spelling with codespell. It also loads `config.example.json` in a temporary directory to compare
-  paths and account settings with the extension manifest and systemd unit. It needs only the Python tool environment.
+  paths and account settings with the extension manifest and systemd unit and checks package versions.
 
 Both checks run without rewriting files. Edit the panel sources in `extension/panel/*.ts` and rebuild to update
 the generated `main.js`. On pushes and pull requests, GitHub Actions runs the checks and Docker tests, builds the
@@ -120,9 +125,10 @@ names; `room1` is not a room ID.
    sudo -u room1 -g room-members ./roomsctl serve --config /etc/openchamber-rooms/rooms.json
    ```
 
-3. In each web instance, open **Settings → Extensions**, upload `rooms-web.zip`, and select **Allow and enable**.
+3. In each Web instance, open **Settings → Extensions**, upload `rooms-web.zip`, and select **Allow and enable**.
+   Administrators can also [install the ZIP per account](docs/administration.md#extension-installation).
 
-4. In Rooms, the owner shares a session and invites collaborators (for example, `user1` and `user2`).
+4. In Rooms, the owner shares an isolated session and invites collaborators or approves their requests.
 
 Invite only people cleared for the project's data, existing session history and enabled agent tools.
 Spec locking covers cooperating Rooms API clients. External editors and agent writes bypass it.

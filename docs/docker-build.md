@@ -40,7 +40,7 @@ after verification. Reusing an output directory replaces the two archives and th
 
 Push a new tag in the form `vMAJOR.MINOR.PATCH` on the commit to release. The
 [Release workflow](../.github/workflows/release.yml) runs the linters and tests, then sets `ROOMS_RELEASE_VERSION`
-from the tag so the packaged extension has the matching version. This changes only the builder's private copy.
+from the tag. A mismatched tag fails the build. Update the server, project, manifest and lockfile versions together.
 The workflow tests the compiled panel and transfers the packages to a separate publishing job. That job verifies
 `SHA256SUMS` and attaches `rooms-web.zip`, `rooms-server.tar.gz` and `SHA256SUMS` to the GitHub release.
 
@@ -66,18 +66,20 @@ native integration. Both versions use OpenCode 2.6.4 and extension SDK 2.11.1.
 For two preconfigured rooms with separate members, use the [development demo](dev-demo.md).
 For manual testing starting with no rooms:
 
-1. Run `make test-web-up`. The three Web addresses bind to random loopback ports. A new build can replace
+1. Run `make test-web-up`. The five Web addresses bind to random loopback ports. A new build can replace
    the disposable containers and their contents.
 2. Run `make test-web-access` in a private terminal to display the generated Web passwords. Never paste the output
    into tickets or logs. Open the URLs in separate browser profiles so the sign-in cookies stay separate.
-3. Use **Rooms → + Create room** on the first instance (`room1`). Choose project **A**, session **Review A**.
+3. Use **Rooms → + Create room** on the first instance (`room1`). Choose project **A**, session **Review A**,
+   and name the room `Sala A`.
    The test chat contains **Native marker** and an assistant reply. Invite `user1` from **Members**.
 4. Open Rooms on the second instance (`user1`), select the room and send a message. The deterministic provider
    replies **Rooms test reply**. Check **Specs → note.md** in both windows.
-5. Repeat with **B**, **Review B** and `user2` on the third instance. Follow the
-   [manual isolation check](dev-demo.md#sign-in-and-verification) in both chats.
-6. Run `make test-web-down` to stop the manual environment and discard its data. Use synthetic data only.
+5. Repeat with **B**, **Review B**, `Sala B` and `user2` on the third instance.
+6. Exercise [access requests](dev-demo.md#access-request-check) with the fourth and fifth instances, then
+   follow the [manual isolation check](dev-demo.md#sign-in-and-verification) in both chats.
+7. Run `make test-web-down` to stop the manual environment and discard its data. Use synthetic data only.
 
-Three Web processes run with distinct Linux UIDs and private homes in the controller. Rooms authenticates clients
+Five Web processes run with distinct Linux UIDs and private homes in the controller. Rooms authenticates clients
 over the shared Unix socket and uses private sockets to contact each project's offline worker. Each worker mounts
-only its own project and API volume. The extension is built from this checkout and enabled in all three instances.
+only its own project and API volume. The same extension is built from this checkout and enabled in all five instances.

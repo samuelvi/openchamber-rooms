@@ -13,6 +13,14 @@ Only the owner can approve permission requests in Rooms. Treat every enabled too
 of that project. Use separate Linux accounts. Revocation prevents further access through Rooms; it cannot recall
 messages or stop work already submitted to OpenCode.
 
+One configured owner manages access. Group membership or an individual entry only permits participation.
+Request codes contain 32 random bytes. The database stores a digest. Codes are intended for private delivery,
+expire and can be rotated. The owner must approve each request. Request reasons and decisions remain in the
+database, including after a room is deleted. Keep reasons free of credentials and sensitive data.
+Follow the [offboarding procedure](docs/administration.md#account-and-group-names) before changing Unix
+membership or reassigning an account. Rooms cannot detect a removal and rejoin that occur between lookups.
+Host administrators and users with unrestricted control of the container runtime are inside the trust boundary.
+
 Shared Web projects are virtual directories. Each listing, metadata lookup and text read is authorized through
 the member's Unix identity. Closing a room or revoking a member blocks new access once no other room grants it.
 Previously returned data, browser caches, screenshots and personal chat contents cannot be recalled.

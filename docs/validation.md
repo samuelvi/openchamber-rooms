@@ -41,7 +41,7 @@ participate. A process lock enforces one server per database; use a distinct soc
 
 ## Local checks
 
-- `make test-web` runs the three-account Web fixture described in `docs/docker-build.md` in the source checkout.
+- `make test-web` runs the five-account Web fixture described in `docs/docker-build.md` in the source checkout.
   It builds the extension, signs in to all Web instances, grants service access and drives the extension in Chromium.
 - `make lint` and `make docker-lint` run static analysis on the source code, configuration and Markdown guides.
 - `make docker-test` includes isolated root-only tests for peer identity and a room shared by an owner and two distinct
@@ -51,12 +51,14 @@ participate. A process lock enforces one server per database; use a distinct soc
 - After building, `python3 -m unittest tests.test_panel -v` uses local Chrome or Chromium with a temporary profile. The
   fixture drives the real SDK via `postMessage` and simulates the OpenChamber host and service. It exercises two
   initial Share actions, a conditional form field, a late history response, a disconnected editor and a large save.
-  It also checks that sharing an existing secondary chat selects it and sends the next prompt to its project.
+  It also checks that sharing a secondary chat selects the right project, and that losing access clears
+  privileged actions and chat contents before reconnecting as a member.
   The test skips when the browser is absent.
 
 ## Live integration checks
 
-Docker tests covered OpenChamber Web 2.11.0 and 2.11.1 with OpenCode 2.6.4 and extension SDK 2.11.1 on Linux.
+All 17 browser scenarios passed on OpenChamber Web 2.11.0 and 2.11.1 with OpenCode 2.6.4 and extension SDK
+2.11.1 in Linux containers. The fixture installed the same ZIP in five Web instances and replaced it on the owner.
 The owner created a room from the sidebar, reused it from **Export → Share in Rooms**, renamed it and verified
 the result after restarting Rooms. A second Linux user joined by invitation, sent a message to the selected chat
 and edited a Markdown file. The owner saw the message once in the native conversation and read the updated file.
@@ -65,7 +67,11 @@ stale delete confirmation. In the isolation scenario each member sees a differen
 provider requests a shell command through OpenCode in each worker. The test checks the result in the chat and the
 file written in each project. The browser also opens each member's project in the native Files panel, checks
 cross-project denials, adds B to room A with a separate chat and removes that grant while B stays available to
-the second member. These checks cover the Docker Web integration with synthetic data.
+the second member. The primary and supplementary group members receive direct invitations. An individually
+eligible account requests access through the panel, receives approval, reads an existing conversation and loses
+file access on suspension. Reactivation leaves its projects empty. The applicant also cancels a request, reads
+a rejection notification, rejoins by direct invitation and leaves the room. A fifth account reaches the socket
+but is denied by Rooms. These checks cover the Docker Web integration with synthetic data.
 
 In earlier owner-only proxy checks on OpenChamber Web 2.11.1 the extension connected through the host service.
 Browser checks confirmed that the owner could select projects and that two distinct member accounts had no owner
@@ -73,11 +79,23 @@ controls. With a temporary Rooms database, the owner could resolve existing sess
 requests and forms through the protected local OpenChamber proxy. These checks did not submit prompts or invite
 other accounts to existing sessions.
 
+## Conversation transfer
+
+The automated browser environment runs a synthetic transfer between an independent OpenCode store and worker A
+(`docker/test/web/continuity.py` in the source checkout). It uses the experimental export and import operations in the
+[2.6.4 protocol](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts).
+In the tested run the session ID, visible message IDs and text survived import at a new project directory.
+The worker answered a follow-up. The original conversation remained unchanged. This establishes that an
+independent copy can continue a short synthetic chat. It does not establish synchronization, safe handling of
+private transcripts, portability of tools or credentials, or compatibility with every OpenCode version.
+An export can include hidden data. Rooms has no automatic path for importing personal histories or authorizing
+access to the personal agent. The demo and manual Web environments skip this test.
+
 ## Required before real-data use
 
 - Verify worker isolation, prompt delivery, owner permission decisions and form replies on the target installation.
 - Exercise a shared conversation with the owner and two distinct Linux collaborators through actual web instances.
 - Test membership revocation, room closure, concurrent submissions and saves, disconnects, and restart recovery.
-- Verify systemd startup after reboot and write access to configured spec roots.
+- Verify systemd or OpenRC startup after reboot, backups, rollback and write access to configured spec roots.
 
 The test fake is injected by tests only. There is no operational fallback backend.
