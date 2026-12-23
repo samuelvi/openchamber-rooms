@@ -3,6 +3,7 @@ from pathlib import Path
 
 from . import identity, transport
 from .access import Access, required
+from .access_requests import AccessRequests
 from .config import Config, check_agents
 from .errors import RoomsError
 from .files import ProjectFiles
@@ -61,6 +62,7 @@ class RoomsServer:
         self.owner = identity.Identity(identity.lookup(config.owner).pw_uid, config.owner)
         self.store = Store(config.database_path, bindings, self.owner)
         self.access = Access(config, self.store, self.owner)
+        self.requests = AccessRequests(self.access)
         self.specs = Specs(config.projects, self.store, config.specs_suffix)
 
     def serve(self):
@@ -107,6 +109,8 @@ class RoomsServer:
         owner = self.access.authorize(actor)
         if op == "me":
             return self.access.describe(actor, owner)
+        if op.startswith(("accessRequests.", "accessCodes.")):
+            return self.requests.dispatch(actor, op, data)
         if op == "rooms.leave":
             room_id = required(data, "roomId")
             self.store.leave(room_id, actor)
