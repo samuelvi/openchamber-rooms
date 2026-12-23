@@ -397,12 +397,6 @@ class Store:
         self._audit(actor, action, f"{room_id}:{username}")
         self.notify(username, action, room_id)
 
-    def add_member(self, room_id: str, actor: str, username: str) -> dict:
-        with self.lock, self.db:
-            self.grant(room_id, actor, username, "room.invite")
-            self.resolve_pending("invalidated", room=room_id, username=username, actor=actor)
-        return self.room(room_id, actor)
-
     def _remove_member(self, room_id: str, actor: str, username: str, action: str) -> None:
         changed = self.db.execute(
             "UPDATE members SET active=0 WHERE room_id=? AND username=? AND active=1 AND role='member'",
@@ -549,11 +543,11 @@ class Store:
         )
         return {"token": lease["token"], "generation": lease["generation"], "expiresAt": expires_at}
 
-    def acquire_lease(self, project_id, path, room_id, actor, ttl=LEASE_TTL_SECONDS):
+    def acquire_lease(self, project_id, path, room_id, actor):
         with self.lock, self.db:
             self.require_active(room_id, actor, project_id)
             now = time.time()
-            expires_at = now + ttl
+            expires_at = now + LEASE_TTL_SECONDS
             current = self.db.execute(
                 "SELECT * FROM leases WHERE project_id=? AND path=?", (project_id, path)
             ).fetchone()
@@ -572,10 +566,10 @@ class Store:
             )
         return {"token": token, "generation": generation, "expiresAt": expires_at}
 
-    def renew_lease(self, project_id, path, room_id, actor, token, ttl=LEASE_TTL_SECONDS):
+    def renew_lease(self, project_id, path, room_id, actor, token):
         with self.lock, self.db:
             lease = self.get_lease(project_id, path, room_id, actor, token)
-            return self._extend_lease(lease, time.time() + ttl)
+            return self._extend_lease(lease, time.time() + LEASE_TTL_SECONDS)
 
     @locked
     def get_lease(self, project_id, path, room_id, actor, token):

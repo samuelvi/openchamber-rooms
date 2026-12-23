@@ -41,7 +41,8 @@ class ManagementTests(RoomsTestCase):
         next_owner = Identity(1090, "successor")
         store = Store(path, owner=owner)
         room = store.create_room("a", "s", owner.username, "name", "title")
-        store.add_member(room["id"], "lead", "guest")
+        with store.lock, store.db:
+            store.grant(room["id"], "lead", "guest", "room.invite")
         store.db.close()
         store.process_lock.close()
         for invalid in [next_owner, Identity(1010, "lead")]:
