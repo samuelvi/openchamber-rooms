@@ -109,6 +109,21 @@ class RequestTests(RoomsTestCase):
         self.assertEqual(results.count("NOT_FOUND"), 1)
         self.assertEqual(bool(self.call("user1", "rooms.list")), "approved" in results)
 
+    def test_expiration_takes_precedence_over_closure_and_slow_decisions(self):
+        key = self.request()["id"]
+        after = time.time() + 8 * DAY
+        with patch("time.time", side_effect=[time.time()] + [after] * 10), self.assertRaises(RoomsError):
+            self.call("room1", "accessRequests.approve", id=key, **self.args)
+        self.assertEqual(self.call("user1", "rooms.list"), [])
+        with patch("time.time", return_value=after):
+            self.call("room1", "rooms.close", **self.args)
+        self.assertEqual(self.call("user1", "accessRequests.list")[0]["state"], "expired")
+
+    def test_repeated_invitation_does_not_change_revision_or_duplicate_notices(self):
+        room = self.share_room("user1")
+        self.assertEqual(self.share_room("user1"), room)
+        self.assertEqual(len(self.call("user1", "notifications.list")), 1)
+
     def test_rate_limit_survives_restart(self):
         for _ in range(ATTEMPTS_PER_MINUTE):
             with self.assertRaisesRegex(RoomsError, "invalid or expired"):

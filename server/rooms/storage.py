@@ -202,15 +202,19 @@ class Store:
             if value is not None:
                 filters.append(f"{column}=?")
                 params.append(value)
+        now = time.time()
         if expired:
             filters.append("expires_at<=?")
-            params.append(time.time())
+            params.append(now)
         rows = self.db.execute(
-            "UPDATE access_requests SET state=?,resolved_at=? WHERE " + " AND ".join(filters)
-            + " RETURNING id,username", (state, time.time(), *params))
+            "UPDATE access_requests SET state=CASE WHEN expires_at<=? THEN 'expired' ELSE ? END,resolved_at=? WHERE "
+            + " AND ".join(filters) + " RETURNING id,username,state", (now, state, now, *params))
         for row in rows:
-            self._audit(actor, f"access.{state}", row["id"])
-            self.notify(row["username"], f"access.{state}", row["id"])
+            event = f"access.{row['state']}"
+            self._audit("system" if row["state"] == "expired" else actor, event, row["id"])
+            self.notify(row["username"], event, row["id"])
+            if request and row["state"] != state:
+                raise RoomsError("NOT_FOUND", "pending request not found")
 
     def invalidate_user(self, username: str, actor: str, reason: str) -> None:
         rooms = self.db.execute("SELECT room_id FROM members WHERE username=? AND active=1 AND role='member'",
@@ -379,8 +383,11 @@ class Store:
     def grant(self, room_id: str, actor: str, username: str, action: str) -> None:
         if username == actor:
             raise RoomsError("INVALID", "owner already belongs to this room")
-        if self.require_owner(room_id, actor)["state"] != "active":
+        room = self.require_owner(room_id, actor)
+        if room["state"] != "active":
             raise RoomsError("INVALID", "room is closed")
+        if any(member["username"] == username for member in room["members"]):
+            return
         self.db.execute(
             "INSERT INTO members VALUES(?,?,?,?,?) "
             "ON CONFLICT(room_id, username) DO UPDATE SET active=1,created_at=excluded.created_at",
